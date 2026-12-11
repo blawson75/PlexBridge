@@ -34,9 +34,10 @@ def copy_verified(src,dst):
     finally: os.unlink(tmp)
 
 def connect(s):
-    if 'connection' in s: return s['connection']
-    from plexapi.server import PlexServer
-    return PlexServer(s['url'],s['token'],timeout=20)
+    p=s['connection']
+    if not LOGIN.verify(s['owner'],p.machineIdentifier):
+        raise ValueError('Server ownership could not be verified')
+    return p
 def inventory(s,library):
     section=connect(s).library.section(library)
     if section.type!='movie': raise ValueError('Movie libraries only')
@@ -90,6 +91,8 @@ def discover():
 @app.before_request
 def guard():
     if request.method=='POST' and (not session.get('csrf') or request.headers.get('X-CSRF')!=session.get('csrf')): abort(403)
+    if request.endpoint not in ('home','discovery','login_start','login_poll','static'):
+        if not LOGIN.owns_session(session.get('owner')): abort(403)
 @app.errorhandler(Exception)
 def errors(e):
     return jsonify(error='Request failed: '+type(e).__name__ if not isinstance(e,(ValueError,FileExistsError)) else str(e)),400
@@ -122,15 +125,11 @@ def login_register():
     sections=[l for l in p.library.sections() if l.type=='movie']
     if not any(q['prefix'] in l.locations for l in sections): raise ValueError('Choose a reported Plex library location')
     key=secrets.token_hex(8)
-    SERVERS[key]={'connection':p,'prefix':q['prefix'],'root':str(root)}
+    SERVERS[key]={'connection':p,'owner':session['owner'],'prefix':q['prefix'],'root':str(root)}
     return jsonify(id=key,name=p.friendlyName,libraries=[l.title for l in sections if q['prefix'] in l.locations and len(l.locations)==1])
 @app.post('/server')
 def add():
-    s=request.json; root=Path(s['root']).resolve()
-    if not root.is_dir(): raise ValueError('Mounted root must exist')
-    if not s['url'].startswith(('http://','https://')) or not s['prefix']: raise ValueError('URL and Plex path prefix required')
-    p=connect(s); key=secrets.token_hex(8); SERVERS[key]=s
-    return jsonify(id=key,name=p.friendlyName,libraries=[l.title for l in p.library.sections() if l.type=='movie'])
+    raise ValueError('Manual token registration is disabled. Sign in with Plex and choose an owned server.')
 @app.post('/compare')
 def comparison():
     q=request.json
@@ -177,10 +176,15 @@ def preview():
 @app.post('/run')
 def run():
     job=JOBS[request.json['id']]
+    connect(SERVERS[job['q']['a']]); connect(SERVERS[job['q']['b']])
     with LOCK:
         if job['state']!='preview': raise ValueError('Job already started')
         job['state']='running'
     def worker():
+        try:
+            connect(SERVERS[job['q']['a']]); connect(SERVERS[job['q']['b']])
+        except Exception:
+            job['log'].append('Server ownership verification failed'); job['state']='failed'; return
         failed=False
         for op in job['ops']:
             try:
@@ -196,7 +200,7 @@ def run():
 def job(key): return jsonify(state=JOBS[key]['state'],log=JOBS[key]['log'])
 @app.post('/collections')
 def collections():
-    q,rows=PLANS[request.json['id']]; section=connect(SERVERS[q['b']]).library.section(q['bl']); dest=inventory(SERVERS[q['b']],q['bl']); existing={c.title:c for c in section.collections()}; report=[]
+    q,rows=PLANS[request.json['id']]; connect(SERVERS[q['a']]); section=connect(SERVERS[q['b']]).library.section(q['bl']); dest=inventory(SERVERS[q['b']],q['bl']); existing={c.title:c for c in section.collections()}; report=[]
     for i in request.json['indices']:
         a=rows[i]['a']
         if not a: continue

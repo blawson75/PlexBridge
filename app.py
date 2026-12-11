@@ -3,6 +3,8 @@ from pathlib import Path, PurePosixPath
 from flask import Flask, request, render_template_string, jsonify, abort, session
 app=Flask(__name__); app.secret_key=secrets.token_bytes(32)
 SERVERS={}; PLANS={}; JOBS={}; LOCK=threading.Lock()
+from plex_login import LoginRegistry
+LOGIN=LoginRegistry()
 
 def digest(p):
     with open(p,'rb') as f: return hashlib.file_digest(f,'sha256').hexdigest()
@@ -32,6 +34,7 @@ def copy_verified(src,dst):
     finally: os.unlink(tmp)
 
 def connect(s):
+    if 'connection' in s: return s['connection']
     from plexapi.server import PlexServer
     return PlexServer(s['url'],s['token'],timeout=20)
 def inventory(s,library):
@@ -92,9 +95,35 @@ def errors(e):
     return jsonify(error='Request failed: '+type(e).__name__ if not isinstance(e,(ValueError,FileExistsError)) else str(e)),400
 @app.get('/')
 def home():
-    session['csrf']=secrets.token_hex(24); return render_template_string(Path(__file__).with_name('index.html').read_text(encoding='utf-8'),csrf=session['csrf'])
+    session.setdefault('owner',secrets.token_hex(24)); session.setdefault('csrf',secrets.token_hex(24)); return render_template_string(Path(__file__).with_name('index.html').read_text(encoding='utf-8'),csrf=session['csrf'])
 @app.get('/discover')
 def discovery(): return jsonify(discover())
+@app.post('/login/start')
+def login_start():
+    return jsonify(LOGIN.start(session['owner']))
+@app.post('/login/poll')
+def login_poll():
+    return jsonify(LOGIN.poll(session['owner'],request.json['id']))
+@app.post('/login/servers')
+def login_servers():
+    return jsonify(LOGIN.list_servers(session['owner'],request.json['account']))
+@app.post('/login/connect')
+def login_connect():
+    q=request.json
+    p=LOGIN.connect(session['owner'],q['resource'])
+    sections=[l for l in p.library.sections() if l.type=='movie']
+    return jsonify(name=p.friendlyName,libraries=[{'name':l.title,'locations':l.locations} for l in sections])
+@app.post('/login/register')
+def login_register():
+    q=request.json
+    root=Path(q['root']).resolve()
+    if not root.is_dir() or not q['prefix']: raise ValueError('Choose an accessible mounted movie folder')
+    p=LOGIN.connect(session['owner'],q['resource'])
+    sections=[l for l in p.library.sections() if l.type=='movie']
+    if not any(q['prefix'] in l.locations for l in sections): raise ValueError('Choose a reported Plex library location')
+    key=secrets.token_hex(8)
+    SERVERS[key]={'connection':p,'prefix':q['prefix'],'root':str(root)}
+    return jsonify(id=key,name=p.friendlyName,libraries=[l.title for l in sections if q['prefix'] in l.locations and len(l.locations)==1])
 @app.post('/server')
 def add():
     s=request.json; root=Path(s['root']).resolve()

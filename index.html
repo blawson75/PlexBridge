@@ -23,9 +23,27 @@ button:disabled {
 @keyframes discovery-spin {
     to { transform: rotate(360deg); }
 }
-</style></head><body><h1>PlexBridge <small>0.1.1</small></h1><p>Compare, copy and reconcile movie libraries without deleting source media.</p><section><h2>1 · Servers</h2><button id="discoverBtn" onclick="discover()">Discover local servers</button>
-<span id="discoveryStatus" role="status" aria-live="polite"></span><select id="discovered" onchange="url.value=this.value"></select><br><input id="url" placeholder="http://192.168.1.10:32400" size=34><input id="token" type=password placeholder="Plex token"><input id="prefix" placeholder="Plex path e.g. /movies"><input id="root" placeholder="Mounted path e.g. /mnt/plex1"><button onclick="add()">Connect</button><div id="servers"></div></section><section><h2>2 · Compare libraries</h2><label>Source <select id="a" onchange="libs('a')"></select><select id="al"></select></label><label>Destination <select id="b" onchange="libs('b')"></select><select id="bl"></select></label><button onclick="swap()">Swap direction</button><label><input type=checkbox id="exact">Exact checksums (slow)</label><button onclick="compare()">Compare</button><br><select id="filter" onchange="draw()"><option>Differences</option><option>All</option><option>Source only</option><option>Destination only</option><option>Different files</option><option>Subtitle differences</option><option>Metadata differs</option><option>Identical</option><option>Probable match</option><option>Ambiguous</option><option>Unavailable file</option></select><input id="search" placeholder="Search titles" oninput="draw()"><button onclick="selectVisible()">Select displayed</button><button onclick="chosen.clear();draw()">Clear selection</button><table><thead><tr><th></th><th>Movie</th><th>Source</th><th>Destination</th><th>Status</th></tr></thead><tbody id="rows"></tbody></table><button onclick="preview()">Preview file transfer</button><button onclick="syncCollections()">Merge selected collection memberships</button></section><section><h2>3 · Transfer preview / activity</h2><pre id="log"></pre><button id="execute" disabled onclick="run()">Approve and copy</button></section><script>
-const csrf={{csrf|tojson}}, $=id=>document.getElementById(id);let servers={},data=null,chosen=new Set(),visible=[],job=null;async function api(path,body){let r=await fetch(path,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-CSRF':csrf},body:JSON.stringify(body)});let x=await r.json();if(!r.ok)throw Error(x.error||r.status);return x}function report(x){$('log').textContent=typeof x==='string'?x:JSON.stringify(x,null,2)}async function task(fn){try{await fn()}catch(e){report(e.message)}}function opt(el,value,name){el.add(new Option(name,value))}async function discover() {
+</style></head><body><h1>PlexBridge <small>0.2.0-dev</small></h1><div id="operationStatus" role="status" aria-live="polite"></div><p>Compare, copy and reconcile movie libraries without deleting source media.</p><section><h2>1 · Servers</h2><button id="discoverBtn" onclick="discover()">Discover local servers</button>
+<span id="discoveryStatus" role="status" aria-live="polite"></span><select id="discovered" aria-label="Locally discovered servers"></select>
+<p>Sign in using your Plex account. Only servers you own can be used.</p>
+<button id="signIn" onclick="signIn()">Sign in with Plex</button>
+<span id="loginStatus" role="status" aria-live="polite"></span>
+<a id="loginLink" hidden target="_blank" rel="noopener noreferrer">Open Plex sign-in</a>
+<div id="ownedPanel" hidden>
+<label>Owned server <select id="owned" onchange="loadLocations()"></select></label>
+<label>Movie library location <select id="prefix"></select></label>
+<label>Accessible media folder <input id="root" placeholder="/mnt/media/movies"></label>
+<button onclick="registerOwned()">Connect server</button>
+<p><small>Choose the corresponding folder mounted on the PlexBridge host. Plex authentication does not grant filesystem access.</small></p>
+</div><div id="servers"></div></section><section><h2>2 · Compare libraries</h2><label>Source <select id="a" onchange="libs('a')"></select><select id="al"></select></label><label>Destination <select id="b" onchange="libs('b')"></select><select id="bl"></select></label><button onclick="swap()">Swap direction</button><label><input type=checkbox id="exact">Exact checksums (slow)</label><button onclick="compare()">Compare</button><br><select id="filter" onchange="draw()"><option>Differences</option><option>All</option><option>Source only</option><option>Destination only</option><option>Different files</option><option>Subtitle differences</option><option>Metadata differs</option><option>Identical</option><option>Probable match</option><option>Ambiguous</option><option>Unavailable file</option></select><input id="search" placeholder="Search titles" oninput="draw()"><button onclick="selectVisible()">Select displayed</button><button onclick="chosen.clear();draw()">Clear selection</button><table><thead><tr><th></th><th>Movie</th><th>Source</th><th>Destination</th><th>Status</th></tr></thead><tbody id="rows"></tbody></table><button onclick="preview()">Preview file transfer</button><button onclick="syncCollections()">Merge selected collection memberships</button></section><section><h2>3 · Transfer preview / activity</h2><pre id="log"></pre><button id="execute" disabled onclick="run()">Approve and copy</button></section><script>
+const csrf={{csrf|tojson}}, $=id=>document.getElementById(id);let servers={},data=null,chosen=new Set(),visible=[],job=null;async function api(path,body){let r=await fetch(path,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-CSRF':csrf},body:JSON.stringify(body)});let x=await r.json();if(!r.ok)throw Error(x.error||r.status);return x}function report(x){$('log').textContent=typeof x==='string'?x:JSON.stringify(x,null,2)}let busyCount=0;
+async function task(fn){
+ busyCount++;document.documentElement.classList.add('busy');
+ $('operationStatus').textContent='Working...';
+ try{await fn();$('operationStatus').textContent='Operation finished';}
+ catch(e){report(e.message);$('operationStatus').textContent='Error: '+e.message;}
+ finally{if(--busyCount===0)document.documentElement.classList.remove('busy');}
+}function opt(el,value,name){el.add(new Option(name,value))}async function discover() {
     const btn = $('discoverBtn');
     const status = $('discoveryStatus');
 
@@ -70,5 +88,49 @@ const csrf={{csrf|tojson}}, $=id=>document.getElementById(id);let servers={},dat
         document.documentElement.classList.remove('busy');
     }
 }
-function add(){task(async()=>{let s=await api('/server',Object.fromEntries(['url','token','prefix','root'].map(k=>[k,$(k).value])));$('token').value='';servers[s.id]=s;for(let k of ['a','b'])opt($(k),s.id,s.name);$('b').value=s.id;libs('a');libs('b');$('servers').textContent=Object.values(servers).map(s=>s.name).join(' | ')})}function libs(k){let el=$(k+'l');el.replaceChildren();(servers[$(k).value]?.libraries||[]).forEach(n=>opt(el,n,n))}function swap(){let a=$('a').value,b=$('b').value,al=$('al').value,bl=$('bl').value;$('a').value=b;$('b').value=a;libs('a');libs('b');$('al').value=bl;$('bl').value=al;data=null;chosen.clear();draw()}function compare(){task(async()=>{report('Comparing…');$('execute').disabled=true;data=await api('/compare',{a:$('a').value,b:$('b').value,al:$('al').value,bl:$('bl').value,exact:$('exact').checked});chosen.clear();draw();report(data.rows.length+' comparison rows')})}function describe(m){return m?m.files.map(f=>`${f.resolution||'?'} · ${f.size==null?'unavailable':(f.size/1e9).toFixed(2)+' GB'}`).join('; '):'Missing'}function draw(){let el=$('rows');el.replaceChildren();visible=[];if(!data)return;data.rows.forEach((r,i)=>{let title=(r.a||r.b).title+' ('+(r.a||r.b).year+')',f=$('filter').value;if(!title.toLowerCase().includes($('search').value.toLowerCase())||!(f==='All'||f===r.status||f==='Differences'&&!['Identical','Probable match'].includes(r.status)))return;visible.push(i);let tr=el.insertRow(),c=document.createElement('input');c.type='checkbox';c.checked=chosen.has(i);c.onchange=()=>c.checked?chosen.add(i):chosen.delete(i);tr.insertCell().append(c);[title,describe(r.a),describe(r.b),r.status].forEach(v=>tr.insertCell().textContent=v)})}function selectVisible(){visible.forEach(i=>chosen.add(i));draw()}function preview(){task(async()=>{if(!data||!chosen.size)throw Error('Select movies first');$('execute').disabled=true;report('Checking destination files…');job=await api('/preview',{id:data.id,indices:[...chosen]});report(job);$('execute').disabled=false})}function run(){task(async()=>{if(!confirm('Copy the files listed in this preview? No overwrites.'))return;$('execute').disabled=true;await api('/run',{id:job.id});let timer=setInterval(async()=>{try{let j=await api('/job/'+job.id);report(j);if(j.state!=='running')clearInterval(timer)}catch(e){clearInterval(timer);report(e.message)}},1000)})}function syncCollections(){task(async()=>{if(!data||!chosen.size)throw Error('Select movies first');if(!confirm('Merge collection memberships for selected movies on destination?'))return;report(await api('/collections',{id:data.id,indices:[...chosen]}))})}
+let accountId=null;
+async function signIn(){
+ const button=$('signIn');if(button.disabled)return;
+ button.disabled=true;
+ const status=$('loginStatus'),link=$('loginLink');
+ status.textContent='Requesting Plex sign-in...';
+ try{
+  const p=await api('/login/start',{});
+  link.href=p.url;link.hidden=false;
+  status.textContent='Open Plex sign-in and complete authentication. Waiting for Plex...';
+  const deadline=Date.now()+175000;
+  while(Date.now()<deadline){
+   await new Promise(resolve=>setTimeout(resolve,2000));
+   const result=await api('/login/poll',{id:p.id});
+   if(result.state==='connected'){
+    accountId=result.account;link.hidden=true;
+    status.textContent='Signed in as '+result.name;
+    const list=await api('/login/servers',{account:accountId});
+    $('owned').replaceChildren();opt($('owned'),'','Select your server');
+    list.forEach(r=>opt($('owned'),r.id,r.name));
+    $('ownedPanel').hidden=false;
+    if(!list.length)status.textContent+=' — no owned servers found.';
+    return;
+   }
+  }
+  throw Error('Sign-in expired. Try again.');
+ }catch(e){status.textContent=e.message;link.hidden=true;}
+ finally{button.disabled=!!accountId;}
+}
+function loadLocations(){task(async()=>{
+ $('prefix').replaceChildren();$('root').value='';
+ if(!$('owned').value)return;
+ const r=await api('/login/connect',{resource:$('owned').value});
+ r.libraries.filter(l=>l.locations.length===1).forEach(l=>opt($('prefix'),l.locations[0],l.name+' — '+l.locations[0]));
+ if(!$('prefix').options.length)throw Error('No supported single-location movie library found');
+})}
+function registerOwned(){task(async()=>{
+ if(!$('owned').value||!$('prefix').value||!$('root').value.trim())throw Error('Select a server, library and accessible media folder');
+ const s=await api('/login/register',{resource:$('owned').value,prefix:$('prefix').value,root:$('root').value.trim()});
+ servers[s.id]=s;for(const k of ['a','b'])opt($(k),s.id,s.name);
+ $('b').value=s.id;libs('a');libs('b');
+ $('servers').textContent=Object.values(servers).map(s=>s.name).join(' | ');
+ report('Connected '+s.name);
+})}
+function libs(k){let el=$(k+'l');el.replaceChildren();(servers[$(k).value]?.libraries||[]).forEach(n=>opt(el,n,n))}function swap(){let a=$('a').value,b=$('b').value,al=$('al').value,bl=$('bl').value;$('a').value=b;$('b').value=a;libs('a');libs('b');$('al').value=bl;$('bl').value=al;data=null;chosen.clear();draw()}function compare(){task(async()=>{report('Comparing…');$('execute').disabled=true;data=await api('/compare',{a:$('a').value,b:$('b').value,al:$('al').value,bl:$('bl').value,exact:$('exact').checked});chosen.clear();draw();report(data.rows.length+' comparison rows')})}function describe(m){return m?m.files.map(f=>`${f.resolution||'?'} · ${f.size==null?'unavailable':(f.size/1e9).toFixed(2)+' GB'}`).join('; '):'Missing'}function draw(){let el=$('rows');el.replaceChildren();visible=[];if(!data)return;data.rows.forEach((r,i)=>{let title=(r.a||r.b).title+' ('+(r.a||r.b).year+')',f=$('filter').value;if(!title.toLowerCase().includes($('search').value.toLowerCase())||!(f==='All'||f===r.status||f==='Differences'&&!['Identical','Probable match'].includes(r.status)))return;visible.push(i);let tr=el.insertRow(),c=document.createElement('input');c.type='checkbox';c.checked=chosen.has(i);c.onchange=()=>c.checked?chosen.add(i):chosen.delete(i);tr.insertCell().append(c);[title,describe(r.a),describe(r.b),r.status].forEach(v=>tr.insertCell().textContent=v)})}function selectVisible(){visible.forEach(i=>chosen.add(i));draw()}function preview(){task(async()=>{if(!data||!chosen.size)throw Error('Select movies first');$('execute').disabled=true;report('Checking destination files…');job=await api('/preview',{id:data.id,indices:[...chosen]});report(job);$('execute').disabled=false})}function run(){task(async()=>{if(!confirm('Copy the files listed in this preview? No overwrites.'))return;$('execute').disabled=true;await api('/run',{id:job.id});let timer=setInterval(async()=>{try{let j=await api('/job/'+job.id);report(j);if(j.state!=='running')clearInterval(timer)}catch(e){clearInterval(timer);report(e.message)}},1000)})}function syncCollections(){task(async()=>{if(!data||!chosen.size)throw Error('Select movies first');if(!confirm('Merge collection memberships for selected movies on destination?'))return;report(await api('/collections',{id:data.id,indices:[...chosen]}))})}
 </script></body></html>

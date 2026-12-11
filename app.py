@@ -1,0 +1,183 @@
+import os, json, hashlib, shutil, tempfile, threading, socket, secrets, time
+from pathlib import Path, PurePosixPath
+from flask import Flask, request, render_template_string, jsonify, abort, session
+app=Flask(__name__); app.secret_key=secrets.token_bytes(32)
+SERVERS={}; PLANS={}; JOBS={}; LOCK=threading.Lock()
+
+def digest(p):
+    with open(p,'rb') as f: return hashlib.file_digest(f,'sha256').hexdigest()
+def mapped(path, server):
+    prefix=server['prefix'].replace('\\','/').rstrip('/')+'/'
+    path=path.replace('\\','/')
+    if not path.startswith(prefix): raise ValueError('Media path outside configured Plex prefix')
+    root=Path(server['root']).resolve(); out=(root/path[len(prefix):]).resolve()
+    if not out.is_relative_to(root): raise ValueError('Path escapes media root')
+    return out
+
+def subtitles(p):
+    return sorted(x for x in p.parent.iterdir() if x.is_file() and x.suffix.lower()=='.srt' and (x.stem==p.stem or x.stem.startswith(p.stem+'.')))
+def copy_verified(src,dst):
+    if not src.is_file(): raise FileNotFoundError(str(src))
+    if src.resolve()==dst.resolve(): return 'identical'
+    if dst.exists():
+        if src.stat().st_size==dst.stat().st_size and digest(src)==digest(dst): return 'identical'
+        raise FileExistsError('Destination conflict: '+str(dst))
+    dst.parent.mkdir(parents=True,exist_ok=True)
+    fd,tmp=tempfile.mkstemp(prefix='.plexbridge-',dir=dst.parent); os.close(fd)
+    try:
+        shutil.copyfile(src,tmp)
+        if digest(src)!=digest(tmp): raise IOError('Checksum verification failed')
+        os.link(tmp,dst) # atomic no-overwrite publish; fail closed on unsupported storage
+        return 'copied'
+    finally: os.unlink(tmp)
+
+def connect(s):
+    from plexapi.server import PlexServer
+    return PlexServer(s['url'],s['token'],timeout=20)
+def inventory(s,library):
+    section=connect(s).library.section(library)
+    if section.type!='movie': raise ValueError('Movie libraries only')
+    rows=[]
+    for m in section.all():
+        files=[]
+        for media in m.media:
+            for part in media.parts:
+                p=mapped(part.file,s)
+                files.append({'path':str(p),'size':p.stat().st_size if p.is_file() else None,'resolution':media.videoResolution,'codec':media.videoCodec,'audio':media.audioCodec})
+        rows.append({'key':str(m.ratingKey),'title':m.title,'year':m.year,'edition':getattr(m,'editionTitle',None) or '', 'ids':sorted(g.id for g in m.guids), 'files':files,'collections':sorted(c.tag for c in m.collections),'summary':m.summary or ''})
+    return rows
+
+def matches(a,b):
+    if a['edition'].casefold()!=b['edition'].casefold(): return False
+    if a['ids'] and b['ids']: return bool(set(a['ids'])&set(b['ids']))
+    return a['title'].casefold()==b['title'].casefold() and a['year']==b['year']
+def compare(a,b):
+    result=[]; used=set()
+    for x in a:
+        candidates=[y for y in b if matches(x,y)]
+        if len(candidates)>1: status='Ambiguous'; y=None; used.update(z['key'] for z in candidates)
+        elif not candidates: status='Source only'; y=None
+        else:
+            y=candidates[0]; used.add(y['key'])
+            if any(f['size'] is None for f in x['files']+y['files']): status='Unavailable file'
+            elif sorted((f['size'],str(f['resolution']),str(f['codec'])) for f in x['files'])!=sorted((f['size'],str(f['resolution']),str(f['codec'])) for f in y['files']): status='Different files'
+            elif sorted((p.name[len(Path(f['path']).stem):],p.stat().st_size) for f in x['files'] for p in subtitles(Path(f['path'])))!=sorted((p.name[len(Path(f['path']).stem):],p.stat().st_size) for f in y['files'] for p in subtitles(Path(f['path']))): status='Subtitle differences'
+            elif x['collections']!=y['collections'] or x['summary']!=y['summary']: status='Metadata differs'
+            else: status='Probable match'
+        result.append({'a':x,'b':y,'status':status})
+    result.extend({'a':None,'b':y,'status':'Destination only'} for y in b if y['key'] not in used)
+    return result
+
+def discover():
+    found={}
+    with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as sock:
+        sock.setsockopt(socket.SOL_SOCKET,socket.SO_BROADCAST,1); sock.settimeout(.4)
+        for host in ('239.0.0.250','255.255.255.255'):
+            try: sock.sendto(b'M-SEARCH * HTTP/1.0\r\n\r\n',(host,32414))
+            except OSError: pass
+        until=time.monotonic()+3
+        while time.monotonic()<until:
+            try: data,addr=sock.recvfrom(8192)
+            except socket.timeout: continue
+            fields=dict((k.lower(),v.strip()) for k,v in (line.split(':',1) for line in data.decode(errors='replace').splitlines() if ':' in line))
+            port=fields.get('port','32400'); url=f'http://{addr[0]}:{port}'
+            found[url]={'url':url,'name':fields.get('name',addr[0])}
+    return list(found.values())
+
+@app.before_request
+def guard():
+    if request.method=='POST' and (not session.get('csrf') or request.headers.get('X-CSRF')!=session.get('csrf')): abort(403)
+@app.errorhandler(Exception)
+def errors(e):
+    return jsonify(error='Request failed: '+type(e).__name__ if not isinstance(e,(ValueError,FileExistsError)) else str(e)),400
+@app.get('/')
+def home():
+    session['csrf']=secrets.token_hex(24); return render_template_string(Path(__file__).with_name('index.html').read_text(encoding='utf-8'),csrf=session['csrf'])
+@app.get('/discover')
+def discovery(): return jsonify(discover())
+@app.post('/server')
+def add():
+    s=request.json; root=Path(s['root']).resolve()
+    if not root.is_dir(): raise ValueError('Mounted root must exist')
+    if not s['url'].startswith(('http://','https://')) or not s['prefix']: raise ValueError('URL and Plex path prefix required')
+    p=connect(s); key=secrets.token_hex(8); SERVERS[key]=s
+    return jsonify(id=key,name=p.friendlyName,libraries=[l.title for l in p.library.sections() if l.type=='movie'])
+@app.post('/compare')
+def comparison():
+    q=request.json
+    if q['a']==q['b'] and q['al']==q['bl']: raise ValueError('Choose distinct libraries')
+    a=inventory(SERVERS[q['a']],q['al']); b=inventory(SERVERS[q['b']],q['bl']); rows=compare(a,b)
+    if q.get('exact'):
+        for r in rows:
+            if r['a'] and r['b'] and r['status']!='Unavailable file':
+                af=[Path(f['path']) for f in r['a']['files']]; bf=[Path(f['path']) for f in r['b']['files']]
+                same=sorted(digest(p) for p in af)==sorted(digest(p) for p in bf)
+                if not same: r['status']='Different files'
+                else:
+                    sa=sorted((p.name[len(f.stem):],digest(p)) for f in af for p in subtitles(f)); sb=sorted((p.name[len(f.stem):],digest(p)) for f in bf for p in subtitles(f))
+                    r['status']='Subtitle differences' if sa!=sb else ('Metadata differs' if r['a']['collections']!=r['b']['collections'] or r['a']['summary']!=r['b']['summary'] else 'Identical')
+    key=secrets.token_hex(12); PLANS[key]=(q,rows); return jsonify(id=key,rows=rows)
+@app.post('/preview')
+def preview():
+    q,rows=PLANS[request.json['id']]; src=SERVERS[q['a']]; dst=SERVERS[q['b']]; ops=[]; warnings=[]
+    for i in request.json['indices']:
+        r=rows[i]; a=r['a']; b=r['b']
+        if not a or r['status'] in ('Ambiguous','Unavailable file','Different files'): warnings.append('Skipped: '+(a or b)['title']+' — '+r['status']); continue
+        for f in a['files']:
+            p=Path(f['path']);
+            if not p.is_file(): warnings.append('Source unavailable: '+str(p)); continue
+            target=Path(dst['root']).resolve()/p.relative_to(Path(src['root']).resolve())
+            if b:
+                candidates=[Path(g['path']) for g in b['files'] if g['size']==f['size'] and digest(p)==digest(Path(g['path']))]
+                if len(candidates)!=1: warnings.append('Unresolved existing version: '+str(p)); continue
+                target=candidates[0]
+            else:
+                # Search entire destination mount for identical media by size, including renamed files.
+                matches_=[]
+                for candidate in Path(dst['root']).rglob('*'):
+                    if candidate.is_file() and candidate.resolve().is_relative_to(Path(dst['root']).resolve()) and candidate.stat().st_size==p.stat().st_size and digest(candidate)==digest(p): matches_.append(candidate)
+                if len(matches_)>1: warnings.append('Multiple identical destinations: '+str(p)); continue
+                if matches_: target=matches_[0]
+            for x,y in [(p,target)]+[(s,target.with_name(target.stem+s.name[len(p.stem):])) for s in subtitles(p)]:
+                y=y.resolve()
+                if not y.is_relative_to(Path(dst['root']).resolve()): raise ValueError('Destination path escapes root')
+                if y.exists(): action='skip' if y.is_file() and x.stat().st_size==y.stat().st_size and digest(x)==digest(y) else 'conflict'
+                else: action='copy'
+                ops.append({'src':str(x),'dst':str(y),'action':action})
+    key=secrets.token_hex(12); JOBS[key]={'ops':ops,'warnings':warnings,'state':'preview','q':q,'indices':request.json['indices'],'rows':rows,'log':[]}; return jsonify(id=key,ops=ops,warnings=warnings)
+@app.post('/run')
+def run():
+    job=JOBS[request.json['id']]
+    with LOCK:
+        if job['state']!='preview': raise ValueError('Job already started')
+        job['state']='running'
+    def worker():
+        failed=False
+        for op in job['ops']:
+            try:
+                if op['action']=='conflict': raise ValueError('Conflict not overwritten')
+                result=copy_verified(Path(op['src']),Path(op['dst']))
+                job['log'].append(result+': '+op['dst'])
+            except Exception as e: failed=True; job['log'].append(type(e).__name__+': '+op['dst'])
+        try: connect(SERVERS[job['q']['b']]).library.section(job['q']['bl']).update()
+        except Exception: failed=True; job['log'].append('Plex scan request failed')
+        job['state']='completed with issues' if failed else 'completed; wait for Plex scan before collections'
+    threading.Thread(target=worker,daemon=True).start(); return jsonify(ok=True)
+@app.get('/job/<key>')
+def job(key): return jsonify(state=JOBS[key]['state'],log=JOBS[key]['log'])
+@app.post('/collections')
+def collections():
+    q,rows=PLANS[request.json['id']]; section=connect(SERVERS[q['b']]).library.section(q['bl']); dest=inventory(SERVERS[q['b']],q['bl']); existing={c.title:c for c in section.collections()}; report=[]
+    for i in request.json['indices']:
+        a=rows[i]['a']
+        if not a: continue
+        candidates=[b for b in dest if matches(a,b)]
+        if len(candidates)!=1: report.append('Unmatched: '+a['title']); continue
+        item=section._server.fetchItem(int(candidates[0]['key']))
+        for name in a['collections']:
+            c=existing.get(name)
+            if c is None: existing[name]=section.createCollection(name,items=[item]); report.append('Created '+name)
+            elif c.smart: report.append('Smart collection skipped: '+name)
+            elif name not in candidates[0]['collections']: c.addItems([item]); report.append('Added '+a['title']+' to '+name)
+    return jsonify(report)
+if __name__=='__main__': app.run(host='127.0.0.1',port=8765,threaded=True)

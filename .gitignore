@@ -1,0 +1,48 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+
+# Secrets and credentials
+.env
+.env.*
+!.env.example
+secrets/
+credentials/
+credentials.json
+tokens.json
+*.pem
+*.key
+
+# Local configuration
+config.local.json
+config.local.yaml
+config.local.yml
+
+# Databases
+*.db
+*.sqlite
+*.sqlite3
+
+# Runtime data
+data/
+logs/
+*.log
+backups/
+*.bak
+*.bak-*
+*.tmp
+
+# Build artifacts
+dist/
+build/
+*.egg-info/
+
+# IDE and OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

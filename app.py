@@ -4,6 +4,7 @@ from flask import Flask, request, render_template_string, jsonify, abort, sessio
 app=Flask(__name__); app.secret_key=secrets.token_bytes(32)
 SERVERS={}; PLANS={}; JOBS={}; LOCK=threading.Lock()
 from plex_login import LoginRegistry
+from storage import mounted_storage, candidates
 LOGIN=LoginRegistry()
 
 def digest(p):
@@ -46,9 +47,9 @@ def inventory(s,library):
         files=[]
         for media in m.media:
             for part in media.parts:
-                p=mapped(part.file,s)
-                files.append({'path':str(p),'size':p.stat().st_size if p.is_file() else None,'resolution':media.videoResolution,'codec':media.videoCodec,'audio':media.audioCodec})
-        rows.append({'key':str(m.ratingKey),'title':m.title,'year':m.year,'edition':getattr(m,'editionTitle',None) or '', 'ids':sorted(g.id for g in m.guids), 'files':files,'collections':sorted(c.tag for c in m.collections),'summary':m.summary or ''})
+                p=mapped(part.file,s) if s.get('root') else None
+                files.append({'path':str(p) if p else None,'size':(p.stat().st_size if p.is_file() else None) if p else getattr(part,'size',None),'resolution':media.videoResolution,'codec':media.videoCodec,'audio':media.audioCodec})
+        rows.append({'key':str(m.ratingKey),'title':m.title,'year':m.year,'edition':getattr(m,'editionTitle',None) or '', 'ids':sorted(g.id for g in m.guids), 'files':files,'collections':sorted(c.tag for c in m.collections),'summary':m.summary or '', 'watched':bool(m.viewCount), 'added':m.addedAt.isoformat() if m.addedAt else None})
     return rows
 
 def matches(a,b):
@@ -65,8 +66,8 @@ def compare(a,b):
             y=candidates[0]; used.add(y['key'])
             if any(f['size'] is None for f in x['files']+y['files']): status='Unavailable file'
             elif sorted((f['size'],str(f['resolution']),str(f['codec'])) for f in x['files'])!=sorted((f['size'],str(f['resolution']),str(f['codec'])) for f in y['files']): status='Different files'
-            elif sorted((p.name[len(Path(f['path']).stem):],p.stat().st_size) for f in x['files'] for p in subtitles(Path(f['path'])))!=sorted((p.name[len(Path(f['path']).stem):],p.stat().st_size) for f in y['files'] for p in subtitles(Path(f['path']))): status='Subtitle differences'
-            elif x['collections']!=y['collections'] or x['summary']!=y['summary']: status='Metadata differs'
+            elif all(f.get('path') for f in x['files']+y['files']) and sorted((p.name[len(Path(f['path']).stem):],p.stat().st_size) for f in x['files'] for p in subtitles(Path(f['path'])))!=sorted((p.name[len(Path(f['path']).stem):],p.stat().st_size) for f in y['files'] for p in subtitles(Path(f['path']))): status='Subtitle differences'
+            elif x['collections']!=y['collections'] or x['summary']!=y['summary'] or x.get('watched')!=y.get('watched') or x.get('added')!=y.get('added'): status='Metadata differs'
             else: status='Probable match'
         result.append({'a':x,'b':y,'status':status})
     result.extend({'a':None,'b':y,'status':'Destination only'} for y in b if y['key'] not in used)
@@ -119,14 +120,29 @@ def login_connect():
 @app.post('/login/register')
 def login_register():
     q=request.json
-    root=Path(q['root']).resolve()
-    if not root.is_dir() or not q['prefix']: raise ValueError('Choose an accessible mounted movie folder')
+    root=Path(q['root']).resolve() if q.get('root') else None
+    if root is not None and (not root.is_dir() or not q.get('prefix')): raise ValueError('Choose an accessible mounted movie folder')
     p=LOGIN.connect(session['owner'],q['resource'])
     sections=[l for l in p.library.sections() if l.type=='movie']
-    if not any(q['prefix'] in l.locations for l in sections): raise ValueError('Choose a reported Plex library location')
+    if root is not None and not any(q['prefix'] in l.locations and len(l.locations)==1 for l in sections): raise ValueError('Choose a reported Plex library location')
     key=secrets.token_hex(8)
-    SERVERS[key]={'connection':p,'owner':session['owner'],'prefix':q['prefix'],'root':str(root)}
-    return jsonify(id=key,name=p.friendlyName,libraries=[l.title for l in sections if q['prefix'] in l.locations and len(l.locations)==1])
+    SERVERS[key]={'connection':p,'owner':session['owner'],'prefix':q.get('prefix',''),'root':str(root) if root else None}
+    return jsonify(id=key,name=p.friendlyName,libraries=[l.title for l in sections if root is None or (q['prefix'] in l.locations and len(l.locations)==1)])
+@app.post('/storage/detect')
+def storage_detect():
+    q=request.json
+    p=LOGIN.connect(session['owner'],q['resource'])
+    section=p.library.section(q['library'])
+    if section.type!='movie' or len(section.locations)!=1:
+        raise ValueError('Storage detection currently supports single-location movie libraries')
+    samples=[]
+    for movie in section.all()[:10]:
+        for media in movie.media:
+            for part in media.parts:
+                if part.file and getattr(part,'size',None) is not None:
+                    samples.append((part.file,part.size))
+        if len(samples)>=3: break
+    return jsonify(prefix=section.locations[0],candidates=candidates(section.locations[0],mounted_storage(),samples[:3]))
 @app.post('/server')
 def add():
     raise ValueError('Manual token registration is disabled. Sign in with Plex and choose an owned server.')
@@ -136,6 +152,7 @@ def comparison():
     if q['a']==q['b'] and q['al']==q['bl']: raise ValueError('Choose distinct libraries')
     a=inventory(SERVERS[q['a']],q['al']); b=inventory(SERVERS[q['b']],q['bl']); rows=compare(a,b)
     if q.get('exact'):
+        if not all(SERVERS[q[k]].get('root') for k in ('a','b')): raise ValueError('Configure storage on both servers for exact checksums')
         for r in rows:
             if r['a'] and r['b'] and r['status']!='Unavailable file':
                 af=[Path(f['path']) for f in r['a']['files']]; bf=[Path(f['path']) for f in r['b']['files']]
@@ -148,6 +165,7 @@ def comparison():
 @app.post('/preview')
 def preview():
     q,rows=PLANS[request.json['id']]; src=SERVERS[q['a']]; dst=SERVERS[q['b']]; ops=[]; warnings=[]
+    if not src.get('root') or not dst.get('root'): raise ValueError('Configure storage on both servers and compare again before file transfers')
     for i in request.json['indices']:
         r=rows[i]; a=r['a']; b=r['b']
         if not a or r['status'] in ('Ambiguous','Unavailable file','Different files'): warnings.append('Skipped: '+(a or b)['title']+' — '+r['status']); continue

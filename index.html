@@ -23,19 +23,22 @@ button:disabled {
 @keyframes discovery-spin {
     to { transform: rotate(360deg); }
 }
-</style></head><body><h1>PlexBridge <small>0.2.0-dev</small></h1><div id="operationStatus" role="status" aria-live="polite"></div><p>Compare, copy and reconcile movie libraries without deleting source media.</p><section><h2>1 · Servers</h2><button id="discoverBtn" onclick="discover()">Discover local servers</button>
-<span id="discoveryStatus" role="status" aria-live="polite"></span><select id="discovered" aria-label="Locally discovered servers"></select>
-<p>Sign in using your Plex account. Only servers you own can be used.</p>
+</style></head><body><h1>PlexBridge <small>0.2.0-dev</small></h1><div id="operationStatus" role="status" aria-live="polite"></div><p>Compare, copy and reconcile movie libraries without deleting source media.</p><section><h2>1 · Plex account and servers</h2><p>Sign in using your Plex account. Only servers you own can be used.</p>
 <button id="signIn" onclick="signIn()">Sign in with Plex</button>
 <span id="loginStatus" role="status" aria-live="polite"></span>
 <a id="loginLink" hidden target="_blank" rel="noopener noreferrer">Open Plex sign-in</a>
 <div id="ownedPanel" hidden>
 <label>Owned server <select id="owned" onchange="loadLocations()"></select></label>
-<label>Movie library location <select id="prefix"></select></label>
+<button onclick="registerOwned(false)">Use selected server</button>
+<details><summary>Optional media storage configuration</summary>
+<label>Movie library <select id="storageLibrary" onchange="clearStorage()"></select></label>
+<button onclick="detectStorage()">Detect mounted storage</button>
+<select id="storageCandidates" onchange="$('root').value=this.value"></select>
+<label>Plex library location <input id="prefix" readonly></label>
 <label>Accessible media folder <input id="root" placeholder="/mnt/media/movies"></label>
-<button onclick="registerOwned()">Connect server</button>
-<p><small>Choose the corresponding folder mounted on the PlexBridge host. Plex authentication does not grant filesystem access.</small></p>
-</div><div id="servers"></div></section><section><h2>2 · Compare libraries</h2><label>Source <select id="a" onchange="libs('a')"></select><select id="al"></select></label><label>Destination <select id="b" onchange="libs('b')"></select><select id="bl"></select></label><button onclick="swap()">Swap direction</button><label><input type=checkbox id="exact">Exact checksums (slow)</label><button onclick="compare()">Compare</button><br><select id="filter" onchange="draw()"><option>Differences</option><option>All</option><option>Source only</option><option>Destination only</option><option>Different files</option><option>Subtitle differences</option><option>Metadata differs</option><option>Identical</option><option>Probable match</option><option>Ambiguous</option><option>Unavailable file</option></select><input id="search" placeholder="Search titles" oninput="draw()"><button onclick="selectVisible()">Select displayed</button><button onclick="chosen.clear();draw()">Clear selection</button><table><thead><tr><th></th><th>Movie</th><th>Source</th><th>Destination</th><th>Status</th></tr></thead><tbody id="rows"></tbody></table><button onclick="preview()">Preview file transfer</button><button onclick="syncCollections()">Merge selected collection memberships</button></section><section><h2>3 · Transfer preview / activity</h2><pre id="log"></pre><button id="execute" disabled onclick="run()">Approve and copy</button></section><script>
+<button onclick="registerOwned(true)">Connect with storage</button>
+<p><small>Storage is optional for library comparisons. Detected paths are suggestions; confirm the correct folder before use. Unmounted shares require host configuration.</small></p>
+</details></div><div id="servers"></div></section><section><h2>2 · Compare libraries</h2><label>Source <select id="a" onchange="libs('a')"></select><select id="al"></select></label><label>Destination <select id="b" onchange="libs('b')"></select><select id="bl"></select></label><button onclick="swap()">Swap direction</button><label><input type=checkbox id="exact">Exact checksums (requires mounted storage)</label><button onclick="compare()">Compare</button><br><select id="filter" onchange="draw()"><option>Differences</option><option>All</option><option>Source only</option><option>Destination only</option><option>Different files</option><option>Subtitle differences</option><option>Metadata differs</option><option>Identical</option><option>Probable match</option><option>Ambiguous</option><option>Unavailable file</option></select><input id="search" placeholder="Search titles" oninput="draw()"><button onclick="selectVisible()">Select displayed</button><button onclick="chosen.clear();draw()">Clear selection</button><table><thead><tr><th></th><th>Movie</th><th>Source</th><th>Destination</th><th>Status</th></tr></thead><tbody id="rows"></tbody></table><button onclick="preview()">Preview file transfer</button><button onclick="syncCollections()">Merge selected collection memberships</button></section><section><h2>3 · Transfer preview / activity</h2><pre id="log"></pre><button id="execute" disabled onclick="run()">Approve and copy</button></section><script>
 const csrf={{csrf|tojson}}, $=id=>document.getElementById(id);let servers={},data=null,chosen=new Set(),visible=[],job=null;async function api(path,body){let r=await fetch(path,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-CSRF':csrf},body:JSON.stringify(body)});let x=await r.json();if(!r.ok)throw Error(x.error||r.status);return x}function report(x){$('log').textContent=typeof x==='string'?x:JSON.stringify(x,null,2)}let busyCount=0;
 async function task(fn){
  busyCount++;document.documentElement.classList.add('busy');
@@ -43,52 +46,7 @@ async function task(fn){
  try{await fn();$('operationStatus').textContent='Operation finished';}
  catch(e){report(e.message);$('operationStatus').textContent='Error: '+e.message;}
  finally{if(--busyCount===0)document.documentElement.classList.remove('busy');}
-}function opt(el,value,name){el.add(new Option(name,value))}async function discover() {
-    const btn = $('discoverBtn');
-    const status = $('discoveryStatus');
-
-    if (btn.disabled) return;
-
-    btn.disabled = true;
-    btn.textContent = 'Searching local network...';
-    document.documentElement.classList.add('busy');
-
-    status.style.color = '#e5a00d';
-    status.innerHTML =
-        '<span class="discovery-spinner"></span>' +
-        'Searching for Plex servers...';
-
-    try {
-        const d = await api('/discover');
-
-        $('discovered').replaceChildren();
-        opt($('discovered'), '', 'Select discovered server');
-
-        d.forEach(s => opt(
-            $('discovered'),
-            s.url,
-            s.name + ' \u2014 ' + s.url
-        ));
-
-        status.style.color = d.length ? '#4ade80' : '#e5a00d';
-        status.textContent = d.length
-            ? d.length + ' Plex server(s) discovered.'
-            : 'No Plex servers found.';
-
-        report(status.textContent);
-
-    } catch (e) {
-        status.style.color = '#f87171';
-        status.textContent = 'Discovery failed: ' + e.message;
-        report(status.textContent);
-
-    } finally {
-        btn.disabled = false;
-        btn.textContent = 'Discover local servers';
-        document.documentElement.classList.remove('busy');
-    }
-}
-let accountId=null;
+}function opt(el,value,name){el.add(new Option(name,value))}let accountId=null;
 async function signIn(){
  const button=$('signIn');if(button.disabled)return;
  button.disabled=true;
@@ -117,17 +75,39 @@ async function signIn(){
  }catch(e){status.textContent=e.message;link.hidden=true;}
  finally{button.disabled=!!accountId;}
 }
+let libraryLocations=[];
+function clearStorage(){
+ const l=libraryLocations.find(l=>l.name===$('storageLibrary').value);
+ $('prefix').value=l&&l.locations.length===1?l.locations[0]:'';
+ $('root').value='';$('storageCandidates').replaceChildren();
+}
 function loadLocations(){task(async()=>{
- $('prefix').replaceChildren();$('root').value='';
- if(!$('owned').value)return;
- const r=await api('/login/connect',{resource:$('owned').value});
- r.libraries.filter(l=>l.locations.length===1).forEach(l=>opt($('prefix'),l.locations[0],l.name+' — '+l.locations[0]));
- if(!$('prefix').options.length)throw Error('No supported single-location movie library found');
+ const resource=$('owned').value;
+ libraryLocations=[];$('storageLibrary').replaceChildren();clearStorage();
+ if(!resource)return;
+ const r=await api('/login/connect',{resource});
+ if(resource!==$('owned').value)return;
+ libraryLocations=r.libraries;
+ r.libraries.filter(l=>l.locations.length===1).forEach(l=>opt($('storageLibrary'),l.name,l.name));
+ clearStorage();
 })}
-function registerOwned(){task(async()=>{
- if(!$('owned').value||!$('prefix').value||!$('root').value.trim())throw Error('Select a server, library and accessible media folder');
- const s=await api('/login/register',{resource:$('owned').value,prefix:$('prefix').value,root:$('root').value.trim()});
- servers[s.id]=s;for(const k of ['a','b'])opt($(k),s.id,s.name);
+function detectStorage(){task(async()=>{
+ const resource=$('owned').value,library=$('storageLibrary').value;
+ if(!resource||!library)throw Error('Select a server and movie library first');
+ const r=await api('/storage/detect',{resource,library});
+ if(resource!==$('owned').value||library!==$('storageLibrary').value)return;
+ $('prefix').value=r.prefix;$('storageCandidates').replaceChildren();
+ opt($('storageCandidates'),'','Select detected folder');
+ r.candidates.forEach(c=>opt($('storageCandidates'),c.path,c.path+' ('+c.type+')'));
+ report(r.candidates.length? 'Select the correct detected folder.':'No matching mounted folders found. You can still compare Plex metadata.');
+})}
+function registerOwned(withStorage){task(async()=>{
+ if(!$('owned').value)throw Error('Select an owned server');
+ if(withStorage&&(!$('prefix').value||!$('root').value.trim()))throw Error('Choose the matching storage folder');
+ const body={resource:$('owned').value};
+ if(withStorage){body.prefix=$('prefix').value;body.root=$('root').value.trim();}
+ const s=await api('/login/register',body);
+ servers[s.id]=s;for(const k of ['a','b'])opt($(k),s.id,s.name+(withStorage?' (storage)':' (metadata only)'));
  $('b').value=s.id;libs('a');libs('b');
  $('servers').textContent=Object.values(servers).map(s=>s.name).join(' | ');
  report('Connected '+s.name);

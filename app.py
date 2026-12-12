@@ -127,7 +127,7 @@ def login_register():
     if root is not None and not any(q['prefix'] in l.locations and len(l.locations)==1 for l in sections): raise ValueError('Choose a reported Plex library location')
     key=secrets.token_hex(8)
     SERVERS[key]={'connection':p,'owner':session['owner'],'prefix':q.get('prefix',''),'root':str(root) if root else None}
-    return jsonify(id=key,name=p.friendlyName,libraries=[l.title for l in sections if root is None or (q['prefix'] in l.locations and len(l.locations)==1)])
+    return jsonify(id=key,name=p.friendlyName,libraries=[l.title for l in sections if root is None or (q['prefix'] in l.locations and len(l.locations)==1)],storage=bool(root))
 @app.post('/storage/detect')
 def storage_detect():
     q=request.json
@@ -149,7 +149,7 @@ def add():
 @app.post('/compare')
 def comparison():
     q=request.json
-    if q['a']==q['b'] and q['al']==q['bl']: raise ValueError('Choose distinct libraries')
+    if SERVERS[q['a']]['connection'].machineIdentifier == SERVERS[q['b']]['connection'].machineIdentifier: raise ValueError('Choose two different Plex servers')
     a=inventory(SERVERS[q['a']],q['al']); b=inventory(SERVERS[q['b']],q['bl']); rows=compare(a,b)
     if q.get('exact'):
         if not all(SERVERS[q[k]].get('root') for k in ('a','b')): raise ValueError('Configure storage on both servers for exact checksums')
@@ -160,12 +160,13 @@ def comparison():
                 if not same: r['status']='Different files'
                 else:
                     sa=sorted((p.name[len(f.stem):],digest(p)) for f in af for p in subtitles(f)); sb=sorted((p.name[len(f.stem):],digest(p)) for f in bf for p in subtitles(f))
-                    r['status']='Subtitle differences' if sa!=sb else ('Metadata differs' if r['a']['collections']!=r['b']['collections'] or r['a']['summary']!=r['b']['summary'] else 'Identical')
+                    r['status']='Subtitle differences' if sa!=sb else ('Metadata differs' if r['a']['collections']!=r['b']['collections'] or r['a']['summary']!=r['b']['summary'] or r['a'].get('watched')!=r['b'].get('watched') or r['a'].get('added')!=r['b'].get('added') else 'Identical')
     key=secrets.token_hex(12); PLANS[key]=(q,rows); return jsonify(id=key,rows=rows)
 @app.post('/preview')
 def preview():
     q,rows=PLANS[request.json['id']]; src=SERVERS[q['a']]; dst=SERVERS[q['b']]; ops=[]; warnings=[]
     if not src.get('root') or not dst.get('root'): raise ValueError('Configure storage on both servers and compare again before file transfers')
+    if any(f.get('path') is None for r in rows for side in ('a','b') if r[side] for f in r[side]['files']): raise ValueError('Run comparison again after configuring storage')
     for i in request.json['indices']:
         r=rows[i]; a=r['a']; b=r['b']
         if not a or r['status'] in ('Ambiguous','Unavailable file','Different files'): warnings.append('Skipped: '+(a or b)['title']+' — '+r['status']); continue

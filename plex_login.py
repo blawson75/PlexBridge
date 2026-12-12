@@ -33,7 +33,7 @@ class LoginRegistry:
                 self.pending.pop(key, None)
                 raise ValueError("Plex login expired")
             return {"state": "pending"}
-        account = MyPlexAccount(token=pin.token, requestTimeout=15)
+        account = MyPlexAccount(token=pin.token, timeout=15)
         with self.lock:
             if self.accounts:
                 raise ValueError('A Plex account is already connected')

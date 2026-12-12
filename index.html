@@ -23,22 +23,11 @@ button:disabled {
 @keyframes discovery-spin {
     to { transform: rotate(360deg); }
 }
-</style></head><body><h1>PlexBridge <small>0.2.0-dev</small></h1><div id="operationStatus" role="status" aria-live="polite"></div><p>Compare, copy and reconcile movie libraries without deleting source media.</p><section><h2>1 · Plex account and servers</h2><p>Sign in using your Plex account. Only servers you own can be used.</p>
+</style></head><body><h1>PlexBridge <small>0.2.0-dev</small></h1><div id="operationStatus" role="status" aria-live="polite"></div><p>Compare, copy and reconcile movie libraries without deleting source media.</p><section><h2>1 · Plex account</h2><p>Sign in using your Plex account. Only servers you own can be used.</p>
 <button id="signIn" onclick="signIn()">Sign in with Plex</button>
 <span id="loginStatus" role="status" aria-live="polite"></span>
 <a id="loginLink" hidden target="_blank" rel="noopener noreferrer">Open Plex sign-in</a>
-<div id="ownedPanel" hidden>
-<label>Owned server <select id="owned" onchange="loadLocations()"></select></label>
-<button onclick="registerOwned(false)">Use selected server</button>
-<details><summary>Optional media storage configuration</summary>
-<label>Movie library <select id="storageLibrary" onchange="clearStorage()"></select></label>
-<button onclick="detectStorage()">Detect mounted storage</button>
-<select id="storageCandidates" onchange="$('root').value=this.value"></select>
-<label>Plex library location <input id="prefix" readonly></label>
-<label>Accessible media folder <input id="root" placeholder="/mnt/media/movies"></label>
-<button onclick="registerOwned(true)">Connect with storage</button>
-<p><small>Storage is optional for library comparisons. Detected paths are suggestions; confirm the correct folder before use. Unmounted shares require host configuration.</small></p>
-</details></div><div id="servers"></div></section><section><h2>2 · Compare libraries</h2><label>Source <select id="a" onchange="libs('a')"></select><select id="al"></select></label><label>Destination <select id="b" onchange="libs('b')"></select><select id="bl"></select></label><button onclick="swap()">Swap direction</button><label><input type=checkbox id="exact">Exact checksums (requires mounted storage)</label><button onclick="compare()">Compare</button><br><select id="filter" onchange="draw()"><option>Differences</option><option>All</option><option>Source only</option><option>Destination only</option><option>Different files</option><option>Subtitle differences</option><option>Metadata differs</option><option>Identical</option><option>Probable match</option><option>Ambiguous</option><option>Unavailable file</option></select><input id="search" placeholder="Search titles" oninput="draw()"><button onclick="selectVisible()">Select displayed</button><button onclick="chosen.clear();draw()">Clear selection</button><table><thead><tr><th></th><th>Movie</th><th>Source</th><th>Destination</th><th>Status</th></tr></thead><tbody id="rows"></tbody></table><button onclick="preview()">Preview file transfer</button><button onclick="syncCollections()">Merge selected collection memberships</button></section><section><h2>3 · Transfer preview / activity</h2><pre id="log"></pre><button id="execute" disabled onclick="run()">Approve and copy</button></section><script>
+</section><section><h2>2 · Compare libraries</h2><label>Source <select id="a" onchange="chooseServer('a')"></select><select id="al" onchange="invalidate()"></select></label><label>Destination <select id="b" onchange="chooseServer('b')"></select><select id="bl" onchange="invalidate()"></select></label><button onclick="swap()">Swap direction</button><label><input type=checkbox id="exact">Exact checksums (requires mounted storage)</label><button onclick="compare()">Compare</button><br><select id="filter" onchange="draw()"><option>Differences</option><option>All</option><option>Source only</option><option>Destination only</option><option>Different files</option><option>Subtitle differences</option><option>Metadata differs</option><option>Identical</option><option>Probable match</option><option>Ambiguous</option><option>Unavailable file</option></select><input id="search" placeholder="Search titles" oninput="draw()"><button onclick="selectVisible()">Select displayed</button><button onclick="chosen.clear();draw()">Clear selection</button><table><thead><tr><th></th><th>Movie</th><th>Source</th><th>Destination</th><th>Status</th></tr></thead><tbody id="rows"></tbody></table><button onclick="preview()">Preview file transfer</button><div id="storagePanel" hidden><h3>Media storage required</h3><p>Choose a matching mounted folder for each selected library. Compare again after configuring storage.</p><div id="storageFields"></div><button onclick="configureStorage()">Confirm storage folders</button><button onclick="$('storagePanel').hidden=true">Cancel</button></div><button onclick="syncCollections()">Merge selected collection memberships</button></section><section><h2>3 · Transfer preview / activity</h2><pre id="log"></pre><button id="execute" disabled onclick="run()">Approve and copy</button></section><script>
 const csrf={{csrf|tojson}}, $=id=>document.getElementById(id);let servers={},data=null,chosen=new Set(),visible=[],job=null;async function api(path,body){let r=await fetch(path,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-CSRF':csrf},body:JSON.stringify(body)});let x=await r.json();if(!r.ok)throw Error(x.error||r.status);return x}function report(x){$('log').textContent=typeof x==='string'?x:JSON.stringify(x,null,2)}let busyCount=0;
 async function task(fn){
  busyCount++;document.documentElement.classList.add('busy');
@@ -64,10 +53,8 @@ async function signIn(){
     accountId=result.account;link.hidden=true;
     status.textContent='Signed in as '+result.name;
     const list=await api('/login/servers',{account:accountId});
-    $('owned').replaceChildren();opt($('owned'),'','Select your server');
-    list.forEach(r=>opt($('owned'),r.id,r.name));
-    $('ownedPanel').hidden=false;
-    if(!list.length)status.textContent+=' — no owned servers found.';
+    resources=list; refreshServers();
+    status.textContent+=' — '+list.length+' server(s) available.';
     return;
    }
   }
@@ -75,42 +62,65 @@ async function signIn(){
  }catch(e){status.textContent=e.message;link.hidden=true;}
  finally{button.disabled=!!accountId;}
 }
-let libraryLocations=[];
-function clearStorage(){
- const l=libraryLocations.find(l=>l.name===$('storageLibrary').value);
- $('prefix').value=l&&l.locations.length===1?l.locations[0]:'';
- $('root').value='';$('storageCandidates').replaceChildren();
+let resources=[], resourceSelections={a:'',b:''}, selectionVersion={a:0,b:0};
+function invalidate(){
+ data=null;job=null;chosen.clear();$('execute').disabled=true;$('storagePanel').hidden=true;draw();
 }
-function loadLocations(){task(async()=>{
- const resource=$('owned').value;
- libraryLocations=[];$('storageLibrary').replaceChildren();clearStorage();
+function refreshServers(){
+ for(const k of ['a','b']){
+  const other=k==='a'?'b':'a';
+  $(k).replaceChildren();opt($(k),'','Select server');
+  resources.filter(r=>r.id!==resourceSelections[other]).forEach(r=>opt($(k),r.id,r.name));
+  $(k).value=resourceSelections[k];
+ }
+}
+function chooseServer(k){task(async()=>{
+ const resource=$(k).value,version=++selectionVersion[k];
+ resourceSelections[k]=resource;refreshServers();invalidate();
+ $(k+'l').replaceChildren();delete servers[k];
  if(!resource)return;
- const r=await api('/login/connect',{resource});
- if(resource!==$('owned').value)return;
- libraryLocations=r.libraries;
- r.libraries.filter(l=>l.locations.length===1).forEach(l=>opt($('storageLibrary'),l.name,l.name));
- clearStorage();
+ const s=await api('/login/register',{resource});
+ if(version!==selectionVersion[k])return;
+ servers[k]=s;libs(k);
 })}
-function detectStorage(){task(async()=>{
- const resource=$('owned').value,library=$('storageLibrary').value;
- if(!resource||!library)throw Error('Select a server and movie library first');
- const r=await api('/storage/detect',{resource,library});
- if(resource!==$('owned').value||library!==$('storageLibrary').value)return;
- $('prefix').value=r.prefix;$('storageCandidates').replaceChildren();
- opt($('storageCandidates'),'','Select detected folder');
- r.candidates.forEach(c=>opt($('storageCandidates'),c.path,c.path+' ('+c.type+')'));
- report(r.candidates.length? 'Select the correct detected folder.':'No matching mounted folders found. You can still compare Plex metadata.');
+function libs(k){
+ const el=$(k+'l');el.replaceChildren();
+ (servers[k]?.libraries||[]).forEach(n=>opt(el,n,n));
+}
+function swap(){
+ selectionVersion.a++;selectionVersion.b++;
+ const al=$('al').value,bl=$('bl').value;
+ [resourceSelections.a,resourceSelections.b]=[resourceSelections.b,resourceSelections.a];
+ [servers.a,servers.b]=[servers.b,servers.a];
+ refreshServers();libs('a');libs('b');$('al').value=bl;$('bl').value=al;invalidate();
+}
+let storageContext=null;
+async function requestStorage(){
+ const ctx=['a','b'].map(k=>({k,resource:resourceSelections[k],library:$(k+'l').value}));
+ if(ctx.some(c=>!c.resource||!c.library))throw Error('Select two servers and libraries first');
+ storageContext=ctx;$('storageFields').replaceChildren();$('storagePanel').hidden=false;
+ for(const c of ctx){
+  const box=document.createElement('div'), label=document.createElement('label'), input=document.createElement('input'), select=document.createElement('select');
+  label.textContent=(c.k==='a'?'Source: ':'Destination: ')+c.library+' ';
+  input.placeholder='Accessible mounted folder';input.id='root_'+c.k;
+  box.append(label,select,input);$('storageFields').append(box);
+  opt(select,'','Select detected folder');
+  select.onchange=()=>input.value=select.value;
+  const result=await api('/storage/detect',{resource:c.resource,library:c.library});
+  c.prefix=result.prefix;
+  result.candidates.forEach(v=>opt(select,v.path,v.path+' ('+v.type+')'));
+  if(result.candidates.length===1){select.value=result.candidates[0].path;input.value=select.value;}
+ }
+}
+function configureStorage(){task(async()=>{
+ const ctx=storageContext;
+ if(!ctx||ctx.some(c=>c.resource!==resourceSelections[c.k]||c.library!==$(c.k+'l').value||!c.prefix||!$('root_'+c.k)?.value.trim()))throw Error('Choose both matching folders');
+ const next={};
+ for(const c of ctx)next[c.k]=await api('/login/register',{resource:c.resource,prefix:c.prefix,root:$('root_'+c.k).value.trim()});
+ if(ctx.some(c=>c.resource!==resourceSelections[c.k]||c.library!==$(c.k+'l').value))throw Error('Selection changed; configure again');
+ for(const c of ctx){servers[c.k]=next[c.k];libs(c.k);$(c.k+'l').value=c.library;}
+ invalidate();report('Storage configured. Run comparison again.');
 })}
-function registerOwned(withStorage){task(async()=>{
- if(!$('owned').value)throw Error('Select an owned server');
- if(withStorage&&(!$('prefix').value||!$('root').value.trim()))throw Error('Choose the matching storage folder');
- const body={resource:$('owned').value};
- if(withStorage){body.prefix=$('prefix').value;body.root=$('root').value.trim();}
- const s=await api('/login/register',body);
- servers[s.id]=s;for(const k of ['a','b'])opt($(k),s.id,s.name+(withStorage?' (storage)':' (metadata only)'));
- $('b').value=s.id;libs('a');libs('b');
- $('servers').textContent=Object.values(servers).map(s=>s.name).join(' | ');
- report('Connected '+s.name);
-})}
-function libs(k){let el=$(k+'l');el.replaceChildren();(servers[$(k).value]?.libraries||[]).forEach(n=>opt(el,n,n))}function swap(){let a=$('a').value,b=$('b').value,al=$('al').value,bl=$('bl').value;$('a').value=b;$('b').value=a;libs('a');libs('b');$('al').value=bl;$('bl').value=al;data=null;chosen.clear();draw()}function compare(){task(async()=>{report('Comparing…');$('execute').disabled=true;data=await api('/compare',{a:$('a').value,b:$('b').value,al:$('al').value,bl:$('bl').value,exact:$('exact').checked});chosen.clear();draw();report(data.rows.length+' comparison rows')})}function describe(m){return m?m.files.map(f=>`${f.resolution||'?'} · ${f.size==null?'unavailable':(f.size/1e9).toFixed(2)+' GB'}`).join('; '):'Missing'}function draw(){let el=$('rows');el.replaceChildren();visible=[];if(!data)return;data.rows.forEach((r,i)=>{let title=(r.a||r.b).title+' ('+(r.a||r.b).year+')',f=$('filter').value;if(!title.toLowerCase().includes($('search').value.toLowerCase())||!(f==='All'||f===r.status||f==='Differences'&&!['Identical','Probable match'].includes(r.status)))return;visible.push(i);let tr=el.insertRow(),c=document.createElement('input');c.type='checkbox';c.checked=chosen.has(i);c.onchange=()=>c.checked?chosen.add(i):chosen.delete(i);tr.insertCell().append(c);[title,describe(r.a),describe(r.b),r.status].forEach(v=>tr.insertCell().textContent=v)})}function selectVisible(){visible.forEach(i=>chosen.add(i));draw()}function preview(){task(async()=>{if(!data||!chosen.size)throw Error('Select movies first');$('execute').disabled=true;report('Checking destination files…');job=await api('/preview',{id:data.id,indices:[...chosen]});report(job);$('execute').disabled=false})}function run(){task(async()=>{if(!confirm('Copy the files listed in this preview? No overwrites.'))return;$('execute').disabled=true;await api('/run',{id:job.id});let timer=setInterval(async()=>{try{let j=await api('/job/'+job.id);report(j);if(j.state!=='running')clearInterval(timer)}catch(e){clearInterval(timer);report(e.message)}},1000)})}function syncCollections(){task(async()=>{if(!data||!chosen.size)throw Error('Select movies first');if(!confirm('Merge collection memberships for selected movies on destination?'))return;report(await api('/collections',{id:data.id,indices:[...chosen]}))})}
+function storageReady(){return servers.a?.storage&&servers.b?.storage;}
+function compare(){task(async()=>{if(!servers.a||!servers.b||!$('al').value||!$('bl').value)throw Error('Select two servers and libraries');if($('exact').checked&&!storageReady()){await requestStorage();return;}const ids=[servers.a.id,servers.b.id],al=$('al').value,bl=$('bl').value;invalidate();report('Comparing…');const result=await api('/compare',{a:ids[0],b:ids[1],al,bl,exact:$('exact').checked});if(servers.a?.id!==ids[0]||servers.b?.id!==ids[1]||$('al').value!==al||$('bl').value!==bl)return;data=result;chosen.clear();draw();report(data.rows.length+' comparison rows')})}function describe(m){return m?m.files.map(f=>`${f.resolution||'?'} · ${f.size==null?'unavailable':(f.size/1e9).toFixed(2)+' GB'}`).join('; '):'Missing'}function draw(){let el=$('rows');el.replaceChildren();visible=[];if(!data)return;data.rows.forEach((r,i)=>{let title=(r.a||r.b).title+' ('+(r.a||r.b).year+')',f=$('filter').value;if(!title.toLowerCase().includes($('search').value.toLowerCase())||!(f==='All'||f===r.status||f==='Differences'&&!['Identical','Probable match'].includes(r.status)))return;visible.push(i);let tr=el.insertRow(),c=document.createElement('input');c.type='checkbox';c.checked=chosen.has(i);c.onchange=()=>c.checked?chosen.add(i):chosen.delete(i);tr.insertCell().append(c);[title,describe(r.a),describe(r.b),r.status].forEach(v=>tr.insertCell().textContent=v)})}function selectVisible(){visible.forEach(i=>chosen.add(i));draw()}function preview(){task(async()=>{if(!data||!chosen.size)throw Error('Select movies first');if(!storageReady()){await requestStorage();return;}$('execute').disabled=true;report('Checking destination files…');job=await api('/preview',{id:data.id,indices:[...chosen]});report(job);$('execute').disabled=false})}function run(){task(async()=>{if(!confirm('Copy the files listed in this preview? No overwrites.'))return;$('execute').disabled=true;await api('/run',{id:job.id});let timer=setInterval(async()=>{try{let j=await api('/job/'+job.id);report(j);if(j.state!=='running')clearInterval(timer)}catch(e){clearInterval(timer);report(e.message)}},1000)})}function syncCollections(){task(async()=>{if(!data||!chosen.size)throw Error('Select movies first');if(!confirm('Merge collection memberships for selected movies on destination?'))return;report(await api('/collections',{id:data.id,indices:[...chosen]}))})}
 </script></body></html>

@@ -519,7 +519,21 @@ function draw(){
   const tr=el.insertRow(),c=document.createElement('input');
   c.type='checkbox';c.checked=chosen.has(i);c.setAttribute('aria-label','Select '+movieTitle(r));
   c.onchange=()=>{filePicks.delete(i);if(c.checked)chosen.add(i);else chosen.delete(i);draw();};
-  tr.insertCell().append(c);
+  const selectCell=tr.insertCell();selectCell.append(c);
+  const picked=filePicks.get(i);
+  c.indeterminate=chosen.has(i)&&!!picked&&picked.size<(r.a?.files.length||0);
+  if(r.a?.files.length>1){
+   const versions=document.createElement('details');versions.style.marginTop='5px';
+   const summary=document.createElement('summary');summary.textContent='Files ('+(chosen.has(i)?(picked?.size??r.a.files.length):0)+'/'+r.a.files.length+')';versions.append(summary);
+   versions.open=!!picked;
+   for(const [fileIndex,f] of r.a.files.entries()){
+    const label=document.createElement('label');label.style.display='block';label.style.fontSize='11px';label.style.overflowWrap='anywhere';
+    const pick=document.createElement('input');pick.type='checkbox';pick.checked=chosen.has(i)&&(!picked||picked.has(fileIndex));pick.setAttribute('aria-label','Transfer '+f.filename);pick.title='Select this file for transfer';
+    pick.onchange=()=>{const set=new Set(filePicks.get(i)|| (chosen.has(i)?r.a.files.map((_,n)=>n):[]));if(pick.checked)set.add(fileIndex);else set.delete(fileIndex);filePicks.set(i,set);if(set.size)chosen.add(i);else chosen.delete(i);draw();};
+    label.append(pick,document.createTextNode(' '+(f.resolution?f.resolution+' — ':'')+(f.filename||'File '+(fileIndex+1))));versions.append(label);
+   }
+   selectCell.append(versions);
+  }
   const movieCell=tr.insertCell();movieCell.textContent=movieTitle(r);
   if(r.a&&r.b&&movieTitle({a:r.a})!==movieTitle({a:r.b})){
    const alt=document.createElement('small');alt.style.display='block';alt.textContent=serverName('b')+': '+movieTitle({a:r.b});movieCell.append(alt);
@@ -535,7 +549,7 @@ function draw(){
     const details=document.createElement('small');details.textContent=describe({files:[f]});
     const hint=document.createElement('small');hint.style.display='block';hint.textContent=r.status==='Ambiguous'?'Ambiguous movie match — review manually':versionHint(f,other);if(hint.textContent.startsWith('Resolution not')||hint.textContent.startsWith('Possible additional'))hint.style.color='#e5a00d';
     const previewButton=document.createElement('button');previewButton.type='button';previewButton.className='file-preview-button';previewButton.textContent=m.kind==='photo'?'▧':'▶';previewButton.title='Preview file';previewButton.setAttribute('aria-label','Preview file: '+(f.filename||'media'));previewButton.onclick=()=>openMedia(i,side,fileIndex);previewButton.disabled=!f.part_id;
-    item.append(name,details,previewButton,hint);if(side==='a'){const pick=document.createElement('input');pick.type='checkbox';pick.checked=chosen.has(i)&&(!filePicks.has(i)||filePicks.get(i).has(fileIndex));pick.setAttribute('aria-label','Transfer '+f.filename);pick.title='Select this file for transfer';pick.onchange=()=>{let set=filePicks.get(i)||new Set(chosen.has(i)?r.a.files.map((_,n)=>n):[]);if(pick.checked)set.add(fileIndex);else set.delete(fileIndex);filePicks.set(i,set);if(set.size)chosen.add(i);else chosen.delete(i);draw();};item.prepend(pick);}cell.append(item);
+    item.append(name,details,previewButton,hint);cell.append(item);
    }
   }
   tr.insertCell().textContent=statusText(r);

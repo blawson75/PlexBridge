@@ -193,7 +193,7 @@ dialog::backdrop{background:rgba(0,0,0,.72)}
 <section class="wizard-page" data-smb-step="2" hidden>
 <h3>Sign in to your network storage</h3><p>Use the account you normally use to open shared folders on the destination NAS or computer. This may be different from your Plex account. <span id="smbAccessHelp">The account needs permission to create files in the destination movie folder.</span></p>
 <label for="smbHostChoice">Detected storage addresses</label><select id="smbHostChoice"></select><label for="smbDiscoveryHost">Storage address to use</label><input id="smbDiscoveryHost" placeholder="e.g. 192.168.0.100"><p class="wizard-help">Confirm this is the NAS or computer you trust with your storage credentials. You can correct the address without knowing the share name. Reachability only checks whether TCP port 445 is open.</p><label for="smbUser">Storage username</label><input id="smbUser" autocomplete="username" placeholder="Your NAS or computer username">
-<label for="smbPassword">Storage password</label><input id="smbPassword" type="password" autocomplete="current-password">
+<label for="smbPassword">Storage password</label><input id="smbPassword" type="password" autocomplete="current-password"><button type="button" id="smbTestLogin">Test sign-in only</button>
 <p class="wizard-help">Not sure? Check the Users or Shared Folders settings in your NAS administration page, or ask the person who manages it. Leave both fields blank only if the share permits guest access. Credentials are used for this session only.</p>
 </section>
 <section class="wizard-page" data-smb-step="3" hidden>
@@ -207,7 +207,7 @@ dialog::backdrop{background:rgba(0,0,0,.72)}
 <label><input id="smbEmpty" type="checkbox">I confirm this is the correct destination library folder if it has no sample files.</label>
 </details></section>
 <section class="wizard-page" data-smb-step="4" hidden><h3>Verify the connection</h3><p id="smbVerifyText"></p><p>No movie files will be changed during this check.</p></section>
-<p id="smbStatus" role="status" aria-live="polite"></p><details id="smbPermissionHelp"><summary>How to fix storage permissions</summary><p>Grant access to the username entered in this wizard, or to a dedicated group containing that account. Do not grant Everyone write access.</p><p><strong>Source:</strong> allow listing folders and reading movie and subtitle files. <strong>Destination:</strong> allow reading, creating folders and files, writing, renaming and removing temporary files. Check permissions on existing subfolders too.</p><p><strong>Synology:</strong> open Control Panel → Shared Folder, select the share, and edit its Permissions. Check the folder's permissions in File Station if necessary.</p><p><strong>Windows:</strong> right-click the shared folder → Properties → Sharing → Advanced Sharing → Permissions. Also check the Security tab for filesystem permissions.</p><p>For other NAS devices, look for Shared Folders, Users or Access Permissions in the administration interface. If you do not administer the storage, ask its administrator to grant the required access. Return here and retry after making changes.</p></details>
+<div id="smbLoginPanel" aria-live="polite" style="padding:10px;border:1px solid #626c79;border-radius:8px;margin:10px 0"><strong>Connection status</strong><div id="smbNetworkStatus"></div><div id="smbLoginStatus"></div><div id="smbShareStatus"></div><div id="smbFolderStatus"></div></div><p id="smbStatus" role="status" aria-live="polite"></p><details id="smbPermissionHelp"><summary>How to fix storage permissions</summary><p>Grant access to the username entered in this wizard, or to a dedicated group containing that account. Do not grant Everyone write access.</p><p><strong>Source:</strong> allow listing folders and reading movie and subtitle files. <strong>Destination:</strong> allow reading, creating folders and files, writing, renaming and removing temporary files. Check permissions on existing subfolders too.</p><p><strong>Synology:</strong> open Control Panel → Shared Folder, select the share, and edit its Permissions. Check the folder's permissions in File Station if necessary.</p><p><strong>Windows:</strong> right-click the shared folder → Properties → Sharing → Advanced Sharing → Permissions. Also check the Security tab for filesystem permissions.</p><p>For other NAS devices, look for Shared Folders, Users or Access Permissions in the administration interface. If you do not administer the storage, ask its administrator to grant the required access. Return here and retry after making changes.</p></details>
 <p class="wizard-help">Movie transfers include adjacent .srt subtitles when source storage is connected. Photo XMP support is planned.</p>
 <div class="wizard-actions"><button type="button" id="smbBack">Back</button><button type="submit" id="smbConnect">Next</button><button type="button" onclick="closeSmbWizard()">Cancel</button></div>
 <button type="button" class="secondary-action" id="smbSkipSource" hidden>Continue without external subtitles</button><button type="button" class="secondary-action" id="smbMounted" onclick="closeSmbWizard();task(requestStorage)">Use existing mounted folders instead</button>
@@ -452,6 +452,29 @@ function smbSelectionKey(){return JSON.stringify([servers.a?.id,$('al').value,se
 let smbMappings=[],smbDialogPlan=null,smbStep=1,smbWizardEpoch=0,smbWorking=false;
 const smbVerifiedHosts=new Map();
 function smbHostKey(){return JSON.stringify([resourceSelections[smbSide],$(smbSide+'l').value]);}
+function smbStage(id,message){$(id).textContent=message;}
+function resetSmbStages(){
+ smbStage('smbNetworkStatus','Network: not tested');
+ smbStage('smbLoginStatus','SMB sign-in: not tested');
+ smbStage('smbShareStatus','Share access: not tested');
+ smbStage('smbFolderStatus','Library folder: not verified');
+}
+async function testSmbSignIn(){
+ if(smbWorking||!data||smbDialogPlan!==data.id)return;
+ const host=$('smbDiscoveryHost').value.trim();
+ if(!host){$('smbStatus').textContent='Enter the storage address first.';return;}
+ const epoch=smbWizardEpoch,plan=data.id;
+ smbWorking=true;smbWizardPage(2);resetSmbStages();
+ smbStage('smbLoginStatus','SMB sign-in: testing…');
+ try{
+  const result=await api('/storage/smb/login-test',{id:plan,side:smbSide,host,...smbCredentials()});
+  if(!smbWizardCurrent(epoch,plan))return;
+  smbStage('smbNetworkStatus','Network: '+result.network);
+  smbStage('smbLoginStatus','SMB sign-in: '+(result.state==='accepted'?'session established':result.state==='rejected'?'credentials rejected':'could not verify'));
+  $('smbStatus').textContent=result.message;
+ }catch(e){if(smbWizardCurrent(epoch,plan)){$('smbStatus').textContent=e.message;smbStage('smbLoginStatus','SMB sign-in: could not verify');}}
+ finally{if(smbWizardCurrent(epoch,plan)){smbWorking=false;smbWizardPage(2);}}
+}
 function smbWizardPage(step){
  smbStep=step;
  document.querySelectorAll('[data-smb-step]').forEach(el=>{el.hidden=Number(el.dataset.smbStep)!==step;});
@@ -462,13 +485,13 @@ function smbWizardPage(step){
  $('smbBack').disabled=smbWorking||step===1;
  $('smbConnect').disabled=smbWorking||step===4;
  $('smbConnect').textContent=step===1?'Next':step===2?'Find my movie folder':step===3?'Verify and preview':'Verifying…';
- $('smbMounted').disabled=smbWorking;$('smbSkipSource').disabled=smbWorking;
+ $('smbMounted').disabled=smbWorking;$('smbSkipSource').disabled=smbWorking;$('smbTestLogin').disabled=smbWorking;
 }
 function closeSmbWizard(){smbWizardEpoch++;smbDialogPlan=null;$('smbPassword').value='';$('smbDialog').close();}
 function openSmbDialog(side='b'){
  smbSide=side;
  smbWizardEpoch++;smbWorking=false;
- $('smbForm').reset();$('smbHostChoice').replaceChildren();$('smbStatus').textContent='';$('smbDestination').textContent=(side==='a'?'Source: ':'Destination: ')+serverName(side)+' — '+$(side+'l').value;
+ $('smbForm').reset();resetSmbStages();$('smbHostChoice').replaceChildren();$('smbStatus').textContent='';$('smbDestination').textContent=(side==='a'?'Source: ':'Destination: ')+serverName(side)+' — '+$(side+'l').value;
  $('smbRoleHelp').textContent=side==='a'?'Connect your source share with read access so PlexBridge can find external subtitle files.':'Connect your destination share so PlexBridge can save movies and subtitles.';
  $('smbAccessHelp').textContent=side==='a'?'The account only needs read access.':'The account needs permission to create files in the destination folder.';
  $('smbFindTitle').textContent='Find the '+(side==='a'?'source':'destination')+' movie folder';
@@ -486,7 +509,9 @@ async function connectSmbMapping(mapping,plan,key,epoch){
  if(!smbWizardCurrent(epoch,plan))return;
  smbWorking=true;smbWizardPage(4);
  $('smbStatus').textContent=smbSide==='a'?'Checking source folder and read permission…':'Checking destination folder and write permission…';
- await api('/storage/smb/connect',{id:plan,side:smbSide,...mapping,...smbCredentials(),confirm_empty:$('smbEmpty').checked});
+ smbStage('smbFolderStatus','Library folder: checking access and permissions…');
+ try{await api('/storage/smb/connect',{id:plan,side:smbSide,...mapping,...smbCredentials(),confirm_empty:$('smbEmpty').checked});}
+ catch(e){if(smbWizardCurrent(epoch,plan)){if(e.message.includes('SMB sign-in accepted')){smbStage('smbLoginStatus','SMB sign-in: session established');smbStage('smbShareStatus','Share access: failed');}else if(e.message.includes('SMB session not established')){smbStage('smbLoginStatus',/sign-in rejected/i.test(e.message)?'SMB sign-in: credentials rejected':'SMB sign-in: could not verify');smbStage('smbShareStatus','Share access: not tested');}smbStage('smbFolderStatus','Library folder: verification failed');}throw e;}
  if(!smbWizardCurrent(epoch,plan)||smbSelectionKey()!==key)return;
  smbVerifiedHosts.set(smbHostKey(),mapping.host);
  if(smbSide==='a')smbSourceConnections.add(key);else smbConnections.add(key);
@@ -530,11 +555,17 @@ async function smbSubmit(){
   const host=$('smbDiscoveryHost').value.trim();if(!host)throw Error('Enter or select the storage server address first.');
   $('smbHost').value=host;
   smbWizardPage(3);$('smbMatches').hidden=true;$('smbAdvanced').open=false;$('smbManual').checked=false;
-  $('smbStatus').textContent='Searching for your destination movie folder… This can take a moment.';
+  resetSmbStages();smbStage('smbLoginStatus','SMB sign-in: checking…');
+  $('smbStatus').textContent='Searching for your '+(smbSide==='a'?'source':'destination')+' movie folder…';
   const result=await api('/storage/smb/discover',{id:plan,side:smbSide,host,...smbCredentials()});
   if(!smbWizardCurrent(epoch,plan))return;
   $('smbHost').value=result.host||'';
   smbMappings=result.mappings||[];
+  smbStage('smbNetworkStatus','Network: reachable');
+  const login=result.stages?.login;
+  smbStage('smbLoginStatus','SMB sign-in: '+(login==='accepted'?'session established':login==='rejected'?'credentials rejected':login||'not verified'));
+  smbStage('smbShareStatus','Share access: '+(result.stages?.share==='accessible'?'at least one candidate folder accessible':login==='accepted'?'no candidate folder verified':'not verified'));
+  smbStage('smbFolderStatus','Library folder: '+(smbMappings.length?'matching folder found':'no matching folder verified'));
   if(smbMappings.length){
    $('smbMapping').replaceChildren();smbMappings.forEach((m,i)=>opt($('smbMapping'),String(i),m.host+'/'+m.share+(m.folder?'/'+m.folder:'')));
    $('smbMatches').hidden=false;$('smbStatus').textContent=smbMappings.length===1?'One matching folder found. Confirm it to continue.':'Several matching folders found. Choose the correct destination.';
@@ -549,7 +580,9 @@ async function smbSubmit(){
   if(smbWizardCurrent(epoch,plan)){smbWorking=false;smbWizardPage(smbStep===4?3:smbStep);}
  }
 }
-$('smbHostChoice').addEventListener('change',()=>{$('smbDiscoveryHost').value=$('smbHostChoice').value;});
+$('smbHostChoice').addEventListener('change',()=>{$('smbDiscoveryHost').value=$('smbHostChoice').value;resetSmbStages();});
+for(const id of ['smbDiscoveryHost','smbUser','smbPassword','smbHost','smbShare','smbFolder'])$(id).addEventListener('input',resetSmbStages);
+$('smbTestLogin').addEventListener('click',testSmbSignIn);
 $('smbForm').addEventListener('submit',e=>{e.preventDefault();smbSubmit();});
 $('smbSkipSource').addEventListener('click',()=>{if(!smbWorking&&smbSide==='a'&&confirm('Continue without copying external SRT subtitles?')){smbSubtitleSkips.add(smbSelectionKey());closeSmbWizard();preview();}});
 const filePicks=new Map();

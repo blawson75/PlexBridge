@@ -11,7 +11,7 @@ app=Flask(__name__); app.logger.setLevel(logging.INFO); app.secret_key=secrets.t
 SERVERS={}; PLANS={}; JOBS={}; LOCK=threading.Lock()
 from plex_login import LoginRegistry
 from storage import mounted_storage, candidates
-from smb_storage import Destination, relative_path, discover_mappings, storage_error
+from smb_storage import Destination, relative_path, discover_mappings, storage_error, test_login
 import ipaddress
 from urllib.parse import urlsplit
 SMB_DESTINATIONS={}
@@ -668,6 +668,19 @@ def smb_hosts():
         reachable=list(pool.map(smb_reachable,hosts))
     return jsonify(hosts=[{'address':h,'reachable':ok} for h,ok in zip(hosts,reachable)])
 
+@app.post('/storage/smb/login-test')
+def smb_login_test():
+    q,rows,src,dst=plan_owned(request.json['id'])
+    side=request.json.get('side','b')
+    if side not in ('a','b'): raise ValueError('Invalid storage side')
+    connect(src if side=='a' else dst)
+    host=str(request.json.get('host','')).strip()
+    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9.\-]{0,252}',host): raise ValueError('Enter a valid storage address')
+    if not smb_reachable(host):
+        return jsonify(network='unreachable',state='unverified',message='SMB port 445 is unreachable from PlexBridge. Credentials were not tested.')
+    result=test_login(host,str(request.json.get('username','')),str(request.json.get('password','')),side)
+    return jsonify(network='reachable',**result)
+
 @app.post('/storage/smb/discover')
 def smb_discover():
     q,rows,src,dst=plan_owned(request.json['id'])
@@ -682,10 +695,10 @@ def smb_discover():
     if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9.\-]{0,252}',host): raise ValueError('Confirm a valid storage address before discovery')
     if not smb_reachable(host): raise ValueError('SMB is not reachable at the selected address from PlexBridge (TCP 445). Check the address before changing permissions.')
     samples=[f for r in rows if r[side] for f in r[side]['files'] if f.get('size') is not None][:3]
-    mappings=[]; diagnostics=[]
+    mappings=[]; diagnostics=[]; stages={'login':'not tested','share':'not verified'}
     if samples:
-        mappings=discover_mappings(host,target.locations[0],samples,str(request.json.get('username','')),str(request.json.get('password','')),diagnostics=diagnostics,side=side)
-    return jsonify(host=host,prefix=target.locations[0],mappings=mappings,
+        mappings=discover_mappings(host,target.locations[0],samples,str(request.json.get('username','')),str(request.json.get('password','')),diagnostics=diagnostics,side=side,stages=stages)
+    return jsonify(host=host,prefix=target.locations[0],mappings=mappings,stages=stages,
                    reason='' if mappings else ('No sample files available; confirm a manual mapping.' if not samples else ('No verified SMB mapping found. '+ ' '.join(dict.fromkeys(diagnostics)) if diagnostics else 'No verified SMB mapping found. Check credentials or use advanced settings.')))
 
 @app.post('/storage/smb/connect')

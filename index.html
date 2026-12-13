@@ -133,11 +133,11 @@ dialog::backdrop{background:rgba(0,0,0,.72)}
  <button id="swapDirection" class="swap-direction" hidden type="button" onclick="swap()" title="Swap direction" aria-label="Swap source and destination servers and libraries"><svg viewBox="0 0 112 34" width="112" height="34" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 27 C29 1 83 1 104 27 M8 17 V27 H19 M93 27 H104 V17"/></svg><span>Swap</span></button>
  <button id="refreshLibraries" class="secondary-action" type="button" onclick="reloadLibraries()" title="Refresh Plex servers and libraries without signing in again">↻ Refresh servers</button>
 </div>
-<div class="server-panels">
+<p id="serverRequirement" role="status" aria-live="polite" hidden style="color:#ffc44d;margin:8px 0 16px"></p><div class="server-panels">
  <div class="server-panel"><h3>Source</h3><label for="a">Plex server</label><select id="a" onchange="chooseServer('a')"><option value="">Select server</option></select><label for="al">Library</label><select id="al" onchange="invalidate()"><option value="">Select library</option></select></div>
  <div class="server-panel"><h3>Destination</h3><label for="b">Plex server</label><select id="b" onchange="chooseServer('b')"><option value="">Select server</option></select><label for="bl">Library</label><select id="bl" onchange="invalidate()"><option value="">Select library</option></select></div>
 </div>
-<div class="compare-actions"><label><input type="checkbox" id="exact">Exact checksums <small>(requires mounted storage)</small></label><div class="compare-action-buttons"><button id="compareButton" onclick="compare()">Compare</button></div></div>
+<div class="compare-actions"><label><input type="checkbox" id="exact">Exact checksums <small>(requires mounted storage)</small></label><div class="compare-action-buttons"><button id="compareButton" disabled onclick="compare()">Compare</button></div></div>
 <div id="resultFilters" class="compare-filters" hidden><select id="filter" onchange="resetPage()"><option>Differences</option><option>All</option><option value="Source only">Source only</option><option value="Destination only">Destination only</option><option>Different files</option><option>Multiple versions or files</option><option>Potential missing versions</option><option>Subtitle differences</option><option>Metadata differs</option><option>Identical</option><option>Probable match</option><option>Ambiguous</option><option>Unavailable file</option></select><input id="search" placeholder="Search titles or filenames" oninput="resetPage()"><button type="button" onclick="chosen.clear();filePicks.clear();draw()" title="Deselect every selected row and file across all pages">Deselect all</button></div><div class="results-toolbar"><span id="counts" role="status" aria-live="polite"></span><label id="pageSizeControl" hidden>Rows per page <select id="pageSize" onchange="resetPage()"><option>10</option><option selected>20</option><option>50</option><option>100</option><option value="all">ALL</option></select></label></div>
 <div class="results-scroll" id="resultsScroll" hidden tabindex="0" aria-label="Scrollable movie comparison"><table><thead><tr><th scope="col"><button onclick="sortBy('selected')" aria-label="Sort by selection">Selected <span id="sort_selected"></span></button></th><th scope="col"><button onclick="sortBy('title')"><span id="titleHeading">Movie</span> <span id="sort_title"></span></button></th><th scope="col"><button onclick="sortBy('a')"><span id="sourceHeading">Source</span> <span id="sort_a"></span></button></th><th scope="col"><button onclick="sortBy('b')"><span id="destinationHeading">Destination</span> <span id="sort_b"></span></button></th><th scope="col"><button onclick="sortBy('status')">Status <span id="sort_status"></span></button></th></tr></thead><tbody id="rows"></tbody></table></div>
 <nav id="pagination" hidden class="pagination" aria-label="Comparison pages"></nav><button id="transferPreviewButton" hidden onclick="preview()">Preview file transfer</button><div id="storagePanel" hidden><h3>Media storage required</h3><p>Choose a matching mounted folder for each selected library. Compare again after configuring storage.</p><div id="storageFields"></div><button onclick="configureStorage()">Confirm storage folders</button><button onclick="$('storagePanel').hidden=true">Cancel</button></div><button id="collectionButton" hidden onclick="syncCollections()">Merge selected collection memberships</button></section><dialog id="mediaModal" aria-labelledby="mediaTitle" style="background:#242a32;color:#eee;border:1px solid #626c79;border-radius:12px;padding:20px;width:min(900px,90vw);max-height:90vh;overflow:auto">
@@ -239,6 +239,11 @@ function invalidate(){
  data=null;job=null;page=1;chosen.clear();filePicks.clear();$('execute').disabled=true;$('storagePanel').hidden=true;draw();
 }
 function refreshServers(){
+ const insufficient=!!accountId&&resources.length<2;
+ const notice=$('serverRequirement');
+ notice.hidden=!insufficient;
+ notice.textContent=insufficient?(resources.length===1?'Plex reports only one owned server.':'No owned Plex servers were found.')+' PlexBridge requires two or more owned Plex servers to compare and transfer media. Add or connect another Plex server, then click Refresh servers.':'';
+ $('compareButton').disabled=resources.length<2||comparisonBusy;
  $('swapDirection').hidden=!(resourceSelections.a&&resourceSelections.b&&resourceSelections.a!==resourceSelections.b&&resources.some(r=>r.id===resourceSelections.a)&&resources.some(r=>r.id===resourceSelections.b));
  $('sourceHeading').textContent=resources.find(r=>r.id===resourceSelections.a)?.name||'Source';
  $('destinationHeading').textContent=resources.find(r=>r.id===resourceSelections.b)?.name||'Destination';
@@ -275,6 +280,7 @@ async function reloadLibraries(){
   const list=await loadServerList();
   if(accountId!==owner)return;
   resources=list;
+  refreshServers();
   invalidate();
   for(const c of saved){
    if(selectionVersion[c.k]!==c.version||resourceSelections[c.k]!==c.resource)continue;
@@ -295,7 +301,7 @@ async function reloadLibraries(){
     throw e;
    }
   }
-  refreshServers();draw();report('Servers and libraries refreshed. Compare again when ready.');
+  refreshServers();draw();report(resources.length>=2?'Servers and libraries refreshed. Compare again when ready.':'Server discovery refreshed.');
  }catch(e){report(e.message);}
  finally{refreshingLibraries=false;button.disabled=false;}
 }
@@ -383,7 +389,7 @@ function startComparisonStatus(exact){
  },3500);
 }
 function compare(){
- if(comparisonBusy||refreshingLibraries)return;
+ if(comparisonBusy||refreshingLibraries||resources.length<2)return;
  comparisonBusy=true;$('compareButton').disabled=true;
  task(async()=>{
   try{
@@ -400,7 +406,7 @@ function compare(){
     throw e;
    }
   }finally{
-   stopComparisonStatus();comparisonBusy=false;$('compareButton').disabled=false;
+   stopComparisonStatus();comparisonBusy=false;$('compareButton').disabled=resources.length<2;
   }
  });
 }

@@ -566,20 +566,45 @@ def smb_source_key(owner,q):
     return owner,q['a'],q['al']
 
 def local_smb_hosts(owner,p):
-    # Only use private literal addresses advertised by this owned Plex resource.
+    # No credentials are sent during address probing.
     hosts=[]
+    def add(address):
+        try:
+            ip=ipaddress.ip_address(address)
+            if ip.version==4 and ip.is_private and not (ip.is_loopback or ip.is_link_local or ip.is_unspecified) and str(ip) not in hosts:
+                hosts.append(str(ip))
+        except ValueError: pass
+    active=urlsplit(getattr(p,'_baseurl','')).hostname or ''
+    add(active)
     with LOGIN.lock:
         resources=[r for who,r in LOGIN.resources.values() if who==owner and r.clientIdentifier==p.machineIdentifier]
     for resource in resources:
         for c in getattr(resource,'connections',[]):
             if not getattr(c,'local',False) or getattr(c,'relay',False): continue
             address=str(getattr(c,'address','') or '')
-            try:
-                ip=ipaddress.ip_address(address)
-                if ip.version==4 and ip.is_private and not (ip.is_loopback or ip.is_link_local or ip.is_unspecified) and address not in hosts:
-                    hosts.append(address)
-            except ValueError: continue
-    return hosts[:2]
+            if active==urlsplit(str(getattr(c,'uri','') or '')).hostname:
+                add(address)
+                if address in hosts: hosts.remove(address);hosts.insert(0,address)
+            else: add(address)
+    return hosts[:8]
+
+def smb_reachable(host):
+    try:
+        with socket.create_connection((host,445),timeout=1.5): return True
+    except OSError: return False
+
+@app.post('/storage/smb/hosts')
+def smb_hosts():
+    q,rows,src,dst=plan_owned(request.json['id'])
+    owner=session.get('owner')
+    side=request.json.get('side','b')
+    if side not in ('a','b'): raise ValueError('Invalid storage side')
+    p=connect(src if side=='a' else dst)
+    from concurrent.futures import ThreadPoolExecutor
+    hosts=local_smb_hosts(owner,p)
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        reachable=list(pool.map(smb_reachable,hosts))
+    return jsonify(hosts=[{'address':h,'reachable':ok} for h,ok in zip(hosts,reachable)])
 
 @app.post('/storage/smb/discover')
 def smb_discover():
@@ -591,13 +616,14 @@ def smb_discover():
     p=connect(src if side=='a' else dst)
     target=p.library.section(q[side+'l'])
     if len(target.locations)!=1: raise ValueError('Automatic storage discovery requires a single-location library')
-    hosts=local_smb_hosts(owner,p)
+    host=str(request.json.get('host','')).strip()
+    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9.\-]{0,252}',host): raise ValueError('Confirm a valid storage address before discovery')
+    if not smb_reachable(host): raise ValueError('SMB is not reachable at the selected address from PlexBridge (TCP 445). Check the address before changing permissions.')
     samples=[f for r in rows if r[side] for f in r[side]['files'] if f.get('size') is not None][:3]
     mappings=[]; diagnostics=[]
-    # A single host attempt per request avoids scanning networks or trying credentials on unrelated machines.
-    if hosts and samples:
-        mappings=discover_mappings(hosts[0],target.locations[0],samples,str(request.json.get('username','')),str(request.json.get('password','')),diagnostics=diagnostics,side=side)
-    return jsonify(host=hosts[0] if hosts else '',prefix=target.locations[0],mappings=mappings,
+    if samples:
+        mappings=discover_mappings(host,target.locations[0],samples,str(request.json.get('username','')),str(request.json.get('password','')),diagnostics=diagnostics,side=side)
+    return jsonify(host=host,prefix=target.locations[0],mappings=mappings,
                    reason='' if mappings else ('No sample files available; confirm a manual mapping.' if not samples else ('No verified SMB mapping found. '+ ' '.join(dict.fromkeys(diagnostics)) if diagnostics else 'No verified SMB mapping found. Check credentials or use advanced settings.')))
 
 @app.post('/storage/smb/connect')

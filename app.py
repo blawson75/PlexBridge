@@ -4,6 +4,7 @@ from flask import Flask, request, render_template_string, jsonify, abort, sessio
 import re
 import mimetypes
 import subprocess
+import math
 import logging
 import requests
 app=Flask(__name__); app.secret_key=secrets.token_bytes(32)
@@ -287,7 +288,7 @@ def comparison():
                     sa=sorted((p.name[len(f.stem):],digest(p)) for f in af for p in subtitles(f)); sb=sorted((p.name[len(f.stem):],digest(p)) for f in bf for p in subtitles(f))
                     r['status']='Subtitle differences' if sa!=sb else ('Metadata differs' if r['a']['collections']!=r['b']['collections'] or r['a']['summary']!=r['b']['summary'] or r['a'].get('watched')!=r['b'].get('watched') or r['a'].get('added')!=r['b'].get('added') else 'Identical')
     key=secrets.token_hex(12); PLANS[key]=(q,rows); return jsonify(id=key,rows=rows,counts={'a':len(a),'b':len(b)})
-def local_preview(p, part, server, mode, audio_only):
+def local_preview(p, part, server, mode, audio_only, offset=0):
     """Pipe authenticated Plex bytes to FFmpeg; never put the Plex token in argv."""
     binary=shutil.which('ffmpeg')
     if not binary: return Response('FFmpeg is not installed on the application host',status=503)
@@ -324,6 +325,9 @@ def local_preview(p, part, server, mode, audio_only):
             return Response('Plex rejected the original media request',status=502)
         args=[binary,'-hide_banner','-loglevel','error','-nostdin',
               '-protocol_whitelist','pipe','-i','pipe:0']
+        # Input is a non-seekable pipe. Output-side seek decodes/discards until the requested time.
+        if offset:
+            args+=['-ss',str(offset)]
         if audio_only:
             args+=['-map','0:a:0','-vn','-sn','-dn','-c:a','libmp3lame','-b:a','192k','-f','mp3']
             mime='audio/mpeg'
@@ -363,7 +367,7 @@ def local_preview(p, part, server, mode, audio_only):
         threading.Thread(target=feed,daemon=True).start()
         # Bound startup time, including files that require seeking or have incompatible codecs.
         import select
-        ready,_,_=select.select([proc.stdout],[],[],45)
+        ready,_,_=select.select([proc.stdout],[],[],180 if offset else 45)
         first=os.read(proc.stdout.fileno(),65536) if ready else b''
         if not first or stopped.is_set():
             app.logger.warning('FFmpeg preview startup failed: mode=%s exit=%s',mode,proc.poll())
@@ -416,6 +420,16 @@ def media_preview(plan,row,side,file_index):
     headers={'X-Plex-Token':p._token,'Accept-Encoding':'identity'}
     mode=request.args.get('mode','direct')
     if mode not in ('direct','transcode','remux','ffmpeg'): return Response('Unknown playback mode',status=400)
+    try:
+        offset=float(request.args.get('offset','0'))
+        duration=float(selected.get('duration') or 0)/1000
+        if not math.isfinite(offset) or offset<0 or (offset and (duration<=0 or offset>=duration)):
+            raise ValueError('Invalid preview offset')
+    except (TypeError,ValueError):
+        return Response('Invalid preview offset',status=400)
+    if offset and mode=='direct': return Response('Direct playback uses browser byte ranges',status=400)
+    # Stream-copy seeking on a pipe is keyframe-dependent; use accurate local encoding after a jump.
+    if offset and mode=='remux': mode='ffmpeg'
     transcoded=mode=='transcode'
     params=None
     endpoint=part.key
@@ -426,7 +440,7 @@ def media_preview(plan,row,side,file_index):
         if audio_only and mode=='remux': return Response('Remux is available for video only',status=400)
         if mode=='remux' and (str(selected.get('codec')).lower()!='h264' or str(selected.get('audio')).lower() not in ('aac','none','')):
             return Response('Remux requires H.264 video and AAC audio',status=422)
-        return local_preview(p,part,server,mode,audio_only)
+        return local_preview(p,part,server,mode,audio_only,offset)
     transcode_base='/music/:/transcode/universal/' if audio_only else '/video/:/transcode/universal/'
     if transcoded:
         # Progressive MP4 avoids external playlist URLs and keeps credentials on the host.
@@ -435,7 +449,7 @@ def media_preview(plan,row,side,file_index):
                 'mediaIndex':media_index,'partIndex':part_index,'protocol':'http',
                 'directPlay':0,'directStream':0,'videoResolution':'1280x720',
                 'maxVideoBitrate':3000,'videoQuality':75,'subtitles':'none',
-                'session':secrets.token_hex(16),'offset':0}
+                'session':secrets.token_hex(16),'offset':offset}
         headers.update({'X-Plex-Client-Identifier':'plexbridge-preview',
                         'X-Plex-Product':'PlexBridge','X-Plex-Version':'0.2.0',
                         'X-Plex-Platform':'Chrome',

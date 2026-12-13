@@ -68,11 +68,11 @@ def library_items(section):
     if section.type=='movie': return section.all()
     raise ValueError('Choose a movie or music library')
 
-def inventory(s,library,section=None,progress=None):
+def inventory(s,library,section=None,progress=None,items=None):
     section=section if section is not None else connect(s).library.section(library)
     rows=[]
     started=time.monotonic()
-    items=library_items(section)
+    items=library_items(section) if items is None else items
     app.logger.info('Comparison library retrieval: %d entries in %.2fs',len(items),time.monotonic()-started)
     started=time.monotonic()
     if progress: progress(0,len(items))
@@ -828,7 +828,7 @@ def smb_preview(q,rows,src,dst,config):
             if 'files' in request.json and fi not in request.json['files'].get(str(i),[]): continue
             if f.get('size') is None: warnings.append('Unknown source size: '+f['filename']);continue
             target=destination.path(relative_path(f['plex_path'],config['source_prefix']))
-            op={'src':f['plex_path'],'dst':target,'action':'verify or copy','rating_key':a['key'],'part_id':f['part_id'],'size':f['size'],'subtitles':[]}
+            op={'src':f['plex_path'],'dst':target,'action':'verify or copy','rating_key':a['key'],'part_id':f['part_id'],'row_index':i,'file_index':fi,'size':f['size'],'subtitles':[]}
             if source_config and a.get('kind','movie')=='movie':
                 source=source_config['source']
                 media_path=source.path(relative_path(f['plex_path'],source_config['prefix']))
@@ -846,7 +846,7 @@ def smb_preview(q,rows,src,dst,config):
                     warnings.append('Could not inspect Plex subtitles for '+f['filename']+'; movie transfer remains available.')
             ops.append(op)
     key=secrets.token_hex(12)
-    JOBS[key]={'ops':ops,'warnings':warnings,'state':'preview','q':q,'indices':request.json['indices'],'rows':rows,'log':[],
+    JOBS[key]={'plan_id':request.json['id'],'ops':ops,'warnings':warnings,'state':'preview','q':q,'indices':request.json['indices'],'rows':rows,'log':[],
                'smb':config,'smb_source':source_config}
     return jsonify(id=key,ops=ops,warnings=warnings)
 
@@ -886,8 +886,8 @@ def preview():
                 if not y.is_relative_to(Path(dst['root']).resolve()): raise ValueError('Destination path escapes root')
                 if y.exists(): action='skip' if y.is_file() and x.stat().st_size==y.stat().st_size and digest(x)==digest(y) else 'conflict'
                 else: action='copy'
-                ops.append({'src':str(x),'dst':str(y),'action':action})
-    key=secrets.token_hex(12); JOBS[key]={'ops':ops,'warnings':warnings,'state':'preview','q':q,'indices':request.json['indices'],'rows':rows,'log':[]}; return jsonify(id=key,ops=ops,warnings=warnings)
+                ops.append({'src':str(x),'dst':str(y),'action':action,'row_index':i,'file_index':fi,'sidecar':x!=p})
+    key=secrets.token_hex(12); JOBS[key]={'plan_id':request.json['id'],'ops':ops,'warnings':warnings,'state':'preview','q':q,'indices':request.json['indices'],'rows':rows,'log':[]}; return jsonify(id=key,ops=ops,warnings=warnings)
 @app.post('/run')
 def run():
     job=JOBS[request.json['id']]
@@ -899,6 +899,7 @@ def run():
         if job['state']!='preview' or running_transfer(session.get('owner')): raise ValueError('Job already started or transfer active')
         job['state']='running'
         job['started']=time.time()
+        job['outcomes']={}
         job['progress']={'phase':'verifying server ownership','index':0,'total':len(job['ops']),'current':'','bytes':0,'size':None,'finished_bytes':0,'total_bytes':None,'copied':0,'skipped':0,'failed':0,'subtitle_copied':0,'subtitle_skipped':0,'subtitle_failed':0,'scan':'not requested','speed':0}
     def worker():
         import ntpath
@@ -926,6 +927,7 @@ def run():
             copy_started=time.monotonic(); last_update=0
             progress.update(index=index+1,current=ntpath.basename(op['dst']),phase='preparing file',bytes=0,size=sizes[index],speed=0)
             try:
+                actual=op['dst']
                 if op['action']=='conflict': raise ValueError('Conflict not overwritten')
                 if job.get('smb'):
                     destination=job['smb']['destination']
@@ -944,9 +946,11 @@ def run():
                         except Exception as e:
                             failed=True; progress['subtitle_failed']+=1; job['log'].append(type(e).__name__+': '+sub['dst'])
                 else: result=copy_verified(Path(op['src']),Path(op['dst']),update)
+                job['outcomes'][index]={'result':result,'actual':str(actual)}
                 progress['copied' if result=='copied' else 'skipped']+=1
                 job['log'].append(result+': '+op['dst'])
             except Exception as e:
+                job['outcomes'][index]={'result':'failed'}
                 failed=True; progress['failed']+=1; job['log'].append(type(e).__name__+': '+op['dst'])
             progress['finished_bytes']+=sizes[index] or 0
             progress.update(bytes=0,speed=0)
@@ -964,6 +968,68 @@ def job(key):
     j=JOBS[key]
     if SERVERS[j['q']['a']]['owner']!=session.get('owner'): abort(403)
     return jsonify(state=j['state'],log=j['log'],progress=j.get('progress'),started=j.get('started'),finished=j.get('finished'))
+
+@app.post('/transfer/reconcile')
+def reconcile_transfer():
+    j=JOBS[request.json['id']]
+    plan=j.get('plan_id')
+    if not plan: raise ValueError('This transfer predates incremental comparison support')
+    q,rows,src,dst=plan_owned(plan)
+    if j['state'] in ('preview','running'): raise ValueError('Transfer is not complete')
+    if running_transfer(session.get('owner')): raise ValueError('Another transfer is running')
+    if q.get('exact') or any(rows[i]['a'].get('kind','movie')!='movie' for i in j['indices'] if rows[i]['a']):
+        return jsonify(plan_id=plan,updates=[],pending=0,notice='Incremental refresh currently supports non-exact movie comparisons only.')
+    section=connect(dst).library.section(q['bl'])
+    updates=[]; pending=0
+    for i in j['indices']:
+        old=rows[i]; a=old['a']
+        if not a: continue
+        successes={}; retry=set()
+        for n,op in enumerate(j['ops']):
+            if op.get('row_index')!=i: continue
+            outcome=j.get('outcomes',{}).get(n,{})
+            fi=op['file_index']
+            if outcome.get('result') not in ('copied','identical'): retry.add(fi)
+            elif not op.get('sidecar'): successes[fi]=outcome['actual']
+        if not successes:
+            updates.append({'index':i,'row':old,'retry':sorted(retry)})
+            continue
+        try:
+            # Search only the affected title, plus the previous destination record.
+            # Use the same identity rules as the full comparison.
+            found={str(m.ratingKey):m for m in section.search(title=a['title'])}
+            if old['b']:
+                try:
+                    m=section.fetchItem(int(old['b']['key']))
+                    found[str(m.ratingKey)]=m
+                except Exception: pass
+            candidates=inventory(dst,q['bl'],section,items=list(found.values()))
+            fresh=compare([a],candidates)[0]
+            if fresh['b']:
+                fresh['source_candidates']=source_candidates(fresh)
+            else:
+                fresh['source_candidates']=source_candidates(fresh)
+            # Confirm copied versions by recognized destination filename and size.
+            import ntpath
+            confirmed={fi for fi,path in successes.items() if fresh['b'] and any(
+                f['filename'].casefold()==ntpath.basename(path).casefold() and f['size']==a['files'][fi]['size']
+                for f in fresh['b']['files'])}
+            waiting=set(successes)-confirmed
+            if waiting:
+                pending+=1
+                fresh['status']='Awaiting Plex library scan' if fresh['status']!='Ambiguous' else 'Ambiguous'
+            fresh['source_candidates']=sorted((set(fresh['source_candidates'])-confirmed)|waiting|retry)
+            fresh['awaiting_scan']=sorted(waiting)
+            rows[i]=fresh
+            updates.append({'index':i,'row':fresh,'retry':sorted(retry),'confirmed':sorted(confirmed),'copied':sorted(successes)})
+        except Exception:
+            pending+=1
+            fresh=dict(old,status='Awaiting Plex library scan',awaiting_scan=sorted(successes))
+            rows[i]=fresh
+            updates.append({'index':i,'row':fresh,'retry':sorted(retry),'copied':sorted(successes)})
+    # Count newly recognized records without counting duplicate matches twice.
+    # Source count stays unchanged; destination count is a delta from the original snapshot.
+    return jsonify(plan_id=plan,updates=updates,pending=pending)
 
 @app.get('/transfer/history')
 def transfer_history():

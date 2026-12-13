@@ -77,6 +77,28 @@ button:not(:disabled):active{filter:brightness(1.15)}
 #previewSeek{display:block;width:100%;box-sizing:border-box;margin:8px 0;accent-color:#e5a00d;padding:0}
 .preview-times{display:flex;justify-content:space-between;font-variant-numeric:tabular-nums;color:#bbc4cf}
 .preview-transport{display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
+/* Integrated video/audio controls, shared by every playback mode. */
+.preview-stage{position:relative;background:#000;border-radius:8px;overflow:hidden;isolation:isolate;aspect-ratio:16/9;max-height:60vh;width:100%;display:flex;align-items:center;justify-content:center}
+.preview-stage[hidden],.preview-stage [hidden]{display:none!important}
+.preview-stage video{width:100%;height:100%;object-fit:contain;display:block}
+#audioBackdrop{display:flex;align-items:center;justify-content:center;width:100%;height:100%;background:radial-gradient(circle,#343c47,#101318);color:#e5a00d}
+.preview-stage.audio-stage{aspect-ratio:auto;height:230px}
+#previewTimeline.player-controls{position:absolute;bottom:0;left:0;right:0;margin:0;padding:28px 12px 10px;background:linear-gradient(transparent,rgba(0,0,0,.88) 35%);border-radius:0;transition:opacity .2s;color:#fff}
+.preview-stage.controls-idle #previewTimeline{opacity:0;pointer-events:none}
+.preview-stage:focus-within #previewTimeline{opacity:1;pointer-events:auto}
+#previewSeek{width:100%;margin:0 0 5px;height:18px;min-height:18px;cursor:pointer;accent-color:#e5a00d}
+.player-buttons{display:flex;align-items:center;gap:7px;flex-wrap:nowrap}
+.player-buttons button{margin:0;padding:5px;background:transparent;border:1px solid transparent;min-width:32px;color:white;line-height:1;display:inline-flex;align-items:center;justify-content:center;gap:1px}
+.player-buttons button:hover{background:#ffffff22}
+.player-buttons small{font-size:10px;color:inherit}
+.player-time{font-size:12px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.player-spacer{flex:1}
+#previewVolume{width:65px;min-width:0;margin:0;padding:0;height:18px;min-height:18px;accent-color:#e5a00d}
+#centerPlay{position:absolute;top:45%;left:50%;transform:translate(-50%,-50%);width:58px;height:58px;border-radius:50%;background:#0009;border:1px solid #ffffff88;font-size:24px;color:white;margin:0;display:flex;align-items:center;justify-content:center}
+.preview-stage:fullscreen{width:100%;height:100%;max-height:none;aspect-ratio:auto;border-radius:0}
+.preview-stage:fullscreen video{max-height:none}
+@media(max-width:600px){.player-buttons{gap:2px}.player-buttons button{min-width:26px;padding:3px}.player-time{font-size:11px}#previewVolume{width:45px}#previewTimeline.player-controls{padding:18px 7px 5px}.preview-stage{min-height:190px}}
+@media(pointer:coarse){.player-buttons button{min-height:40px}.preview-stage.controls-idle:focus-within #previewTimeline{opacity:1;pointer-events:auto}}
 </style><style>
 html.busy, html.busy * {
     cursor: wait !important;
@@ -147,13 +169,20 @@ dialog::backdrop{background:rgba(0,0,0,.72)}
 <div id="resultFilters" class="compare-filters" hidden><select id="filter" onchange="resetPage()"><option>Differences</option><option>All</option><option value="Source only">Source only</option><option value="Destination only">Destination only</option><option>Different files</option><option>Multiple versions or files</option><option>Potential missing versions</option><option>Subtitle differences</option><option>Metadata differs</option><option>Identical</option><option>Probable match</option><option>Ambiguous</option><option>Unavailable file</option></select><input id="search" placeholder="Search titles or filenames" oninput="resetPage()"><button type="button" onclick="chosen.clear();filePicks.clear();draw()" title="Deselect every selected row and file across all pages">Deselect all</button></div><div class="results-toolbar"><span id="counts" role="status" aria-live="polite"></span><label id="pageSizeControl" hidden>Rows per page <select id="pageSize" onchange="resetPage()"><option>10</option><option selected>20</option><option>50</option><option>100</option><option value="all">ALL</option></select></label></div>
 <div class="results-scroll" id="resultsScroll" hidden tabindex="0" aria-label="Scrollable movie comparison"><table><thead><tr><th scope="col"><button onclick="sortBy('selected')" aria-label="Sort by selection">Selected <span id="sort_selected"></span></button></th><th scope="col"><button onclick="sortBy('title')"><span id="titleHeading">Movie</span> <span id="sort_title"></span></button></th><th scope="col"><button onclick="sortBy('a')"><span id="sourceHeading">Source</span> <span id="sort_a"></span></button></th><th scope="col"><button onclick="sortBy('b')"><span id="destinationHeading">Destination</span> <span id="sort_b"></span></button></th><th scope="col"><button onclick="sortBy('status')">Status <span id="sort_status"></span></button></th></tr></thead><tbody id="rows"></tbody></table></div>
 <nav id="pagination" hidden class="pagination" aria-label="Comparison pages"></nav><button id="transferPreviewButton" hidden onclick="preview()">Preview file transfer</button><div id="storagePanel" hidden><h3>Media storage required</h3><p>Choose a matching mounted folder for each selected library. Compare again after configuring storage.</p><div id="storageFields"></div><button onclick="configureStorage()">Confirm storage folders</button><button onclick="$('storagePanel').hidden=true">Cancel</button></div><button id="collectionButton" hidden onclick="syncCollections()">Merge selected collection memberships</button></section><dialog id="mediaModal" aria-labelledby="mediaTitle" style="background:#242a32;color:#eee;border:1px solid #626c79;border-radius:12px;padding:20px;width:min(900px,90vw);max-height:90vh;overflow:auto">
-<div class="media-modal-heading"><h2 id="mediaTitle">Media preview</h2><button type="button" class="media-close-button" title="Close preview" aria-label="Close preview" onclick="document.getElementById('mediaModal').close()">×</button></div><img id="photoPlayer" alt="Photo preview" hidden style="max-width:100%;max-height:65vh;object-fit:contain"><audio id="audioPlayer" controls preload="metadata" hidden style="width:100%"></audio><video id="mediaPlayer" controls playsinline preload="metadata" style="width:100%;max-height:52vh;background:black"></video>
-<div id="previewTimeline" hidden>
- <label for="previewSeek">Playback position</label>
- <input id="previewSeek" type="range" min="0" max="0" step="1" value="0" aria-label="Seek to playback position">
- <div class="preview-times"><span id="previewElapsed">0:00</span><span id="previewTotal">0:00</span></div>
- <div class="preview-transport"><button type="button" id="previewPlay" onclick="togglePreviewPlayback()">Play</button><button type="button" onclick="skipPreview(-30)">−30 sec</button><button type="button" onclick="skipPreview(30)">+30 sec</button></div>
-</div><p id="mediaMessage" role="status" aria-live="polite"></p><label>Playback <select id="mediaMode" onchange="loadMediaMode()"><option value="auto">Auto (try all compatible modes)</option><option value="direct">Direct play</option><option value="remux">FFmpeg remux (no quality loss)</option><option value="transcode">Plex transcode (720p)</option><option value="ffmpeg">FFmpeg transcode (720p)</option></select></label><small>Use the playback position slider to jump anywhere in the file. Streamed previews may take longer to resume.</small><dl id="mediaInfo"></dl><button type="button" onclick="document.getElementById('mediaModal').close()">Close preview</button></dialog>
+<div class="media-modal-heading"><h2 id="mediaTitle">Media preview</h2><button type="button" class="media-close-button" title="Close preview" aria-label="Close preview" onclick="document.getElementById('mediaModal').close()">×</button></div><img id="photoPlayer" alt="Photo preview" hidden style="max-width:100%;max-height:65vh;object-fit:contain"><div id="previewStage" class="preview-stage" tabindex="0" aria-label="Media player"><audio id="audioPlayer" preload="metadata" hidden></audio><video id="mediaPlayer" playsinline preload="metadata"></video><div id="audioBackdrop" hidden aria-hidden="true"><svg viewBox="0 0 24 24" width="64" height="64" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="2"/><path d="M12 5a7 7 0 0 0-7 7m7 7a7 7 0 0 0 7-7"/></svg></div><button id="centerPlay" type="button" onclick="togglePreviewPlayback()" aria-label="Play preview" title="Play preview">▶</button>
+<div id="previewTimeline" class="player-controls" hidden>
+ <input id="previewSeek" type="range" min="0" max="0" step="1" value="0" aria-label="Playback position">
+ <div class="player-buttons">
+  <button type="button" id="previewPlay" onclick="togglePreviewPlayback()" aria-label="Play" title="Play">▶</button>
+  <button type="button" onclick="skipPreview(-30)" title="Back 30 seconds" aria-label="Back 30 seconds">↶<small>30</small></button>
+  <button type="button" onclick="skipPreview(30)" title="Forward 30 seconds" aria-label="Forward 30 seconds">↷<small>30</small></button>
+  <span class="player-time"><span id="previewElapsed">0:00</span> / <span id="previewTotal">0:00</span></span>
+  <span class="player-spacer"></span>
+  <button type="button" id="previewMute" onclick="togglePreviewMute()" title="Mute" aria-label="Mute">◖))</button>
+  <input id="previewVolume" type="range" min="0" max="1" step="0.05" value="1" aria-label="Volume">
+  <button type="button" id="previewFullscreen" onclick="togglePreviewFullscreen()" title="Fullscreen" aria-label="Fullscreen"><svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 3H3v6m12-6h6v6M3 15v6h6m12-6v6h-6"/></svg></button>
+ </div>
+</div></div><p id="mediaMessage" role="status" aria-live="polite"></p><label>Playback <select id="mediaMode" onchange="loadMediaMode()"><option value="auto">Auto (try all compatible modes)</option><option value="direct">Direct play</option><option value="remux">FFmpeg remux (no quality loss)</option><option value="transcode">Plex transcode (720p)</option><option value="ffmpeg">FFmpeg transcode (720p)</option></select></label><small>Seeking streamed previews may take longer to resume.</small><dl id="mediaInfo"></dl><button type="button" onclick="document.getElementById('mediaModal').close()">Close preview</button></dialog>
 <section id="transferSection" hidden><h2>3 · Transfer preview / activity</h2><pre id="log"></pre><button id="execute" disabled onclick="run()">Approve and copy</button></section><script>
 const csrf={{csrf|tojson}}, $=id=>document.getElementById(id);let servers={},data=null,chosen=new Set(),visible=[],job=null;async function api(path,body){let r=await fetch(path,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-CSRF':csrf},body:JSON.stringify(body)});let x=await r.json();if(r.status===401&&accountId){resetSession('Plex session expired. Please sign in again.');}if(!r.ok)throw Error(x.error||r.status);return x}function report(x){$('log').textContent=typeof x==='string'?x:JSON.stringify(x,null,2)}let busyCount=0;
 async function task(fn){
@@ -559,6 +588,36 @@ function seekPreview(position){
  attemptPlayback();
 }
 function skipPreview(delta){seekPreview(previewPosition()+delta);}
+let controlTimer=null;
+function revealControls(){
+ const stage=$('previewStage');stage.classList.remove('controls-idle');
+ clearTimeout(controlTimer);
+ if(mediaBase&&!photoPreview&&!activePlayer().paused)controlTimer=setTimeout(()=>{if(!previewDragging&&!activePlayer().paused&&!stage.contains(document.activeElement))stage.classList.add('controls-idle');},2800);
+}
+function syncPlayerControls(){
+ const p=activePlayer(),paused=p.paused;
+ $('previewPlay').textContent=paused?'▶':'❚❚';
+ $('previewPlay').title=paused?'Play':'Pause';$('previewPlay').setAttribute('aria-label',paused?'Play':'Pause');
+ $('centerPlay').hidden=!paused;
+ $('previewMute').textContent=p.muted||p.volume===0?'◖×':'◖))';
+ $('previewMute').title=p.muted?'Unmute':'Mute';$('previewMute').setAttribute('aria-label',$('previewMute').title);
+ $('previewVolume').value=p.muted?'0':String(p.volume);
+ revealControls();
+}
+function togglePreviewMute(){const p=activePlayer();p.muted=!p.muted;syncPlayerControls();}
+$('previewVolume').addEventListener('input',()=>{const p=activePlayer();p.volume=Number($('previewVolume').value);p.muted=false;syncPlayerControls();});
+async function togglePreviewFullscreen(){
+ const stage=$('previewStage');
+ try{
+  if(document.fullscreenElement){await document.exitFullscreen();return;}
+  if(stage.requestFullscreen){await stage.requestFullscreen();return;}
+  if(!audioPreview&&activePlayer().webkitEnterFullscreen){activePlayer().webkitEnterFullscreen();return;}
+  $('mediaMessage').textContent='Fullscreen is unavailable in this browser.';
+ }catch(e){$('mediaMessage').textContent='Fullscreen is unavailable in this browser.';}
+}
+for(const event of ['pointermove','pointerdown','focusin','keydown'])$('previewStage').addEventListener(event,revealControls);
+$('mediaPlayer').addEventListener('click',()=>togglePreviewPlayback());
+$('previewStage').addEventListener('keydown',e=>{if(e.target!==$('previewStage')||!mediaBase||photoPreview)return;if(e.key===' '){e.preventDefault();togglePreviewPlayback();}else if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();skipPreview(e.key==='ArrowLeft'?-10:10);}});
 function togglePreviewPlayback(){
  if(!mediaBase||photoPreview)return;
  const player=activePlayer();
@@ -610,7 +669,7 @@ function playbackReady(player){
 function openMedia(row,side,fileIndex){
  if(!data)return;
  const movie=data.rows[row][side], f=movie.files[fileIndex], modal=$('mediaModal');
- mediaFile=f;audioPreview=movie.kind==='track';photoPreview=movie.kind==='photo';previewDuration=Math.max(0,Number(f.duration||0)/1000);previewOffset=0;previewResume=false;previewDragging=false;pendingDirectSeek=null;previewReady=false;playbackModes=[];playbackIndex=0;$('previewTimeline').hidden=photoPreview;paintTimeline(0);$('previewPlay').textContent='Play';$('photoPlayer').hidden=!photoPreview;$('mediaPlayer').hidden=audioPreview||photoPreview;$('audioPlayer').hidden=!audioPreview;$('mediaMode').disabled=photoPreview;$('mediaMode').querySelector('[value="remux"]').hidden=audioPreview||photoPreview;$('mediaMode').querySelector('[value="remux"]').disabled=audioPreview||photoPreview||String(f.codec).toLowerCase()!=='h264'||!['aac','none',''].includes(String(f.audio||'none').toLowerCase());$('mediaMode').querySelector('[value="transcode"]').textContent=audioPreview?'Plex transcode (MP3)':'Plex transcode (720p)';$('mediaMode').querySelector('[value="ffmpeg"]').textContent=audioPreview?'FFmpeg transcode (MP3)':'FFmpeg transcode (720p)';
+ mediaFile=f;audioPreview=movie.kind==='track';photoPreview=movie.kind==='photo';previewDuration=Math.max(0,Number(f.duration||0)/1000);previewOffset=0;previewResume=false;previewDragging=false;pendingDirectSeek=null;previewReady=false;playbackModes=[];playbackIndex=0;$('previewStage').hidden=photoPreview;$('previewStage').classList.toggle('audio-stage',audioPreview);$('audioBackdrop').hidden=!audioPreview;$('previewFullscreen').hidden=audioPreview;$('previewTimeline').hidden=photoPreview;paintTimeline(0);syncPlayerControls();$('photoPlayer').hidden=!photoPreview;$('mediaPlayer').hidden=audioPreview||photoPreview;$('audioPlayer').hidden=!audioPreview;$('mediaMode').disabled=photoPreview;$('mediaMode').querySelector('[value="remux"]').hidden=audioPreview||photoPreview;$('mediaMode').querySelector('[value="remux"]').disabled=audioPreview||photoPreview||String(f.codec).toLowerCase()!=='h264'||!['aac','none',''].includes(String(f.audio||'none').toLowerCase());$('mediaMode').querySelector('[value="transcode"]').textContent=audioPreview?'Plex transcode (MP3)':'Plex transcode (720p)';$('mediaMode').querySelector('[value="ffmpeg"]').textContent=audioPreview?'FFmpeg transcode (MP3)':'FFmpeg transcode (720p)';
  $('mediaTitle').textContent=movie.title+' — '+serverName(side);
  $('mediaMessage').textContent='Loading video from Plex. Press play to preview.';
  $('mediaInfo').replaceChildren();
@@ -625,13 +684,15 @@ for(const id of ['mediaPlayer','audioPlayer']){
  const player=$(id);
  player.addEventListener('loadedmetadata',()=>playbackReady(player));
  player.addEventListener('error',()=>playbackFailed(player));
+ player.addEventListener('volumechange',()=>{if(mediaBase&&player===activePlayer())syncPlayerControls();});
+ player.addEventListener('ended',()=>{if(mediaBase&&player===activePlayer()){previewResume=false;syncPlayerControls();}});
  player.addEventListener('timeupdate',()=>{if(mediaBase&&!photoPreview&&player===activePlayer()&&previewReady&&!previewDragging)paintTimeline(previewPosition());});
- player.addEventListener('play',()=>{if(mediaBase&&player===activePlayer()){$('previewPlay').textContent='Pause';previewResume=true;}});
- player.addEventListener('pause',()=>{if(mediaBase&&player===activePlayer()){$('previewPlay').textContent='Play';if(previewReady)previewResume=false;}});
+ player.addEventListener('play',()=>{if(mediaBase&&player===activePlayer()){previewResume=true;syncPlayerControls();}});
+ player.addEventListener('pause',()=>{if(mediaBase&&player===activePlayer()){if(previewReady)previewResume=false;syncPlayerControls();}});
 }
 $('photoPlayer').addEventListener('load',()=>{$('mediaMessage').textContent='Original photo loaded.';});
 $('photoPlayer').addEventListener('error',()=>{if(photoPreview&&mediaBase)$('mediaMessage').textContent='Image format unavailable in this browser.';});
-$('mediaModal').addEventListener('close',()=>{mediaBase=null;mediaFile=null;playbackModes=[];previewReady=false;previewResume=false;previewOffset=0;pendingDirectSeek=null;previewDragging=false;$('photoPlayer').removeAttribute('src');for(const id of ['mediaPlayer','audioPlayer']){const player=$(id);player.pause();player.removeAttribute('src');player.load();}});
+$('mediaModal').addEventListener('close',()=>{clearTimeout(controlTimer);$('previewStage').classList.remove('controls-idle');if(document.fullscreenElement===$('previewStage'))document.exitFullscreen().catch(()=>{});mediaBase=null;mediaFile=null;playbackModes=[];previewReady=false;previewResume=false;previewOffset=0;pendingDirectSeek=null;previewDragging=false;$('photoPlayer').removeAttribute('src');for(const id of ['mediaPlayer','audioPlayer']){const player=$(id);player.pause();player.removeAttribute('src');player.load();}});
 function selectVisible(){visible.forEach(i=>{chosen.add(i);filePicks.delete(i);});draw();}
 function preview(){task(async()=>{if(!data||!chosen.size)throw Error('Select movies first');if(!storageReady()){await requestStorage();return;}$('execute').disabled=true;report('Checking destination files…');job=await api('/preview',{id:data.id,indices:[...chosen],files:Object.fromEntries([...chosen].map(i=>[i,[...(filePicks.get(i)||new Set((data.rows[i].a?.files||[]).map((_,n)=>n)))]]))});report(job);$('execute').disabled=false})}function run(){task(async()=>{if(!confirm('Copy the files listed in this preview? No overwrites.'))return;$('execute').disabled=true;await api('/run',{id:job.id});let timer=setInterval(async()=>{try{let j=await api('/job/'+job.id);report(j);if(j.state!=='running')clearInterval(timer)}catch(e){clearInterval(timer);report(e.message)}},1000)})}function syncCollections(){task(async()=>{if($('mediaType').value!=='movie')throw Error('Collection migration is currently supported for movies only');if(!data||!chosen.size)throw Error('Select movies first');if(!confirm('Merge collection memberships for selected movies on destination?'))return;report(await api('/collections',{id:data.id,indices:[...chosen]}))})}
 let sessionCheckBusy=false,lastActivitySent=0,sessionRestoring=false;

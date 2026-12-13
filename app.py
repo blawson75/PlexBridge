@@ -15,6 +15,7 @@ from smb_storage import Destination, relative_path, discover_mappings
 import ipaddress
 from urllib.parse import urlsplit
 SMB_DESTINATIONS={}
+SMB_SOURCES={}
 LOGIN=LoginRegistry()
 SESSION_LOCK=threading.RLock()
 LAST_ACTIVE={}; SESSION_TIMEOUT={}; ACTIVE_REQUESTS={}; STREAMS={}
@@ -152,6 +153,9 @@ def clear_owner(owner):
     for key,config in list(SMB_DESTINATIONS.items()):
         if key[0]==owner:
             SMB_DESTINATIONS.pop(key,None); callbacks.append(config['destination'].close)
+    for key,config in list(SMB_SOURCES.items()):
+        if key[0]==owner:
+            SMB_SOURCES.pop(key,None); callbacks.append(config['source'].close)
     return callbacks
 
 def expired(owner):
@@ -558,6 +562,9 @@ def plan_owned(plan):
 def smb_key(owner,q):
     return owner,q['b'],q['bl']
 
+def smb_source_key(owner,q):
+    return owner,q['a'],q['al']
+
 def local_smb_hosts(owner,p):
     # Only use private literal addresses advertised by this owned Plex resource.
     hosts=[]
@@ -579,17 +586,19 @@ def smb_discover():
     q,rows,src,dst=plan_owned(request.json['id'])
     owner=session.get('owner')
     if running_transfer(owner): raise ValueError('Wait for the active transfer')
-    p=connect(dst)
-    target=p.library.section(q['bl'])
+    side=request.json.get('side','b')
+    if side not in ('a','b'): raise ValueError('Invalid storage side')
+    p=connect(src if side=='a' else dst)
+    target=p.library.section(q[side+'l'])
     if len(target.locations)!=1: raise ValueError('Automatic storage discovery requires a single-location library')
     hosts=local_smb_hosts(owner,p)
-    samples=[f for r in rows if r['b'] for f in r['b']['files'] if f.get('size') is not None][:3]
+    samples=[f for r in rows if r[side] for f in r[side]['files'] if f.get('size') is not None][:3]
     mappings=[]
     # A single host attempt per request avoids scanning networks or trying credentials on unrelated machines.
     if hosts and samples:
         mappings=discover_mappings(hosts[0],target.locations[0],samples,str(request.json.get('username','')),str(request.json.get('password','')))
     return jsonify(host=hosts[0] if hosts else '',prefix=target.locations[0],mappings=mappings,
-                   reason='' if mappings else ('No destination sample files available; confirm a manual mapping.' if not samples else 'No verified SMB mapping found. Check credentials or use advanced settings.'))
+                   reason='' if mappings else ('No sample files available; confirm a manual mapping.' if not samples else 'No verified SMB mapping found. Check credentials or use advanced settings.'))
 
 @app.post('/storage/smb/connect')
 def smb_connect():
@@ -600,20 +609,33 @@ def smb_connect():
     target=connect(dst).library.section(q['bl'])
     if len(source.locations)!=1 or len(target.locations)!=1:
         raise ValueError('Direct SMB transfer currently requires single-location libraries')
+    side=request.json.get('side','b')
+    if side not in ('a','b'): raise ValueError('Invalid storage side')
+    library=source if side=='a' else target
     config=Destination(str(request.json.get('host','')).strip(),str(request.json.get('share','')).strip(),
                        str(request.json.get('folder','')).strip(),str(request.json.get('username','')),str(request.json.get('password','')))
     try:
-        samples=[f for r in rows if r['b'] for f in r['b']['files'] if f.get('size') is not None][:3]
+        samples=[f for r in rows if r[side] for f in r[side]['files'] if f.get('size') is not None][:3]
         for f in samples:
-            path=config.path(relative_path(f['plex_path'],target.locations[0]))
+            path=config.path(relative_path(f['plex_path'],library.locations[0]))
             if not config.exists(path) or config.size(path)!=f['size']:
                 raise ValueError('SMB folder does not match the destination Plex library')
         if not samples and request.json.get('confirm_empty') is not True:
             raise ValueError('No sample files available: explicitly confirm the destination folder mapping')
-        config.verify_write()
+        if side=='b': config.verify_write()
+        else:
+            if not samples: raise ValueError('Source verification requires sample files')
+            for f in samples:
+                with config.client.open_file(config.path(relative_path(f['plex_path'],library.locations[0])),mode='rb',**config.kw) as stream: stream.read(1)
     except Exception:
         config.close()
-        raise ValueError('Could not verify destination mapping or write access; check the library folder and SMB permissions') from None
+        raise ValueError('Could not verify library mapping or required access; check the folder and SMB permissions') from None
+    if side=='a':
+        key=smb_source_key(owner,q)
+        previous=SMB_SOURCES.get(key)
+        SMB_SOURCES[key]={'source':config,'prefix':library.locations[0]}
+        if previous: previous['source'].close()
+        return jsonify(connected=True,root=config.root)
     key=smb_key(owner,q)
     previous=SMB_DESTINATIONS.get(key)
     SMB_DESTINATIONS[key]={'destination':config,'source_prefix':source.locations[0],'source_id':q['a'],'source_library':q['al']}
@@ -634,8 +656,11 @@ def original_stream(server,op):
 
 def smb_preview(q,rows,src,dst,config):
     destination=config['destination']
-    ops=[]; warnings=['Original media only: external SRT/XMP sidecars are not copied by direct SMB mode. Use mounted storage for sidecars.',
-                      'Duplicate checks use SHA-256 during execution; existing files are never overwritten.']
+    source_config=SMB_SOURCES.get(smb_source_key(session.get('owner'),q)) if request.json.get('include_subtitles') else None
+    if request.json.get('include_subtitles') and not source_config: raise ValueError('Connect source storage for external subtitles')
+    ops=[]; warnings=['Duplicate checks use SHA-256 during execution; existing files are never overwritten.']
+    if not source_config: warnings.append('External SRT files will not be copied without source storage access.')
+    warnings.append('XMP sidecars are not yet supported in direct SMB mode.')
     for i in request.json['indices']:
         if type(i) is not int or not 0<=i<len(rows): raise ValueError('Invalid row selection')
         r=rows[i]; a=r['a']
@@ -644,10 +669,16 @@ def smb_preview(q,rows,src,dst,config):
             if 'files' in request.json and fi not in request.json['files'].get(str(i),[]): continue
             if f.get('size') is None: warnings.append('Unknown source size: '+f['filename']);continue
             target=destination.path(relative_path(f['plex_path'],config['source_prefix']))
-            ops.append({'src':f['plex_path'],'dst':target,'action':'verify or copy','rating_key':a['key'],'part_id':f['part_id'],'size':f['size']})
+            op={'src':f['plex_path'],'dst':target,'action':'verify or copy','rating_key':a['key'],'part_id':f['part_id'],'size':f['size'],'subtitles':[]}
+            if source_config and a.get('kind','movie')=='movie':
+                source=source_config['source']
+                media_path=source.path(relative_path(f['plex_path'],source_config['prefix']))
+                for path,suffix,size in source.subtitles(media_path):
+                    op['subtitles'].append({'src':path,'dst':str(PurePosixPath(target.replace('\\','/')).with_suffix('')) .replace('/','\\')+suffix,'suffix':suffix,'size':size,'action':'verify or copy'})
+            ops.append(op)
     key=secrets.token_hex(12)
     JOBS[key]={'ops':ops,'warnings':warnings,'state':'preview','q':q,'indices':request.json['indices'],'rows':rows,'log':[],
-               'smb':config}
+               'smb':config,'smb_source':source_config}
     return jsonify(id=key,ops=ops,warnings=warnings)
 
 @app.post('/preview')
@@ -693,6 +724,7 @@ def run():
     job=JOBS[request.json['id']]
     if any(SERVERS[job['q'][k]]['owner']!=session.get('owner') for k in ('a','b')): abort(403)
     if job.get('smb') and SMB_DESTINATIONS.get(smb_key(session.get('owner'),job['q'])) is not job['smb']: raise ValueError('Destination connection changed; preview again')
+    if job.get('smb_source') and SMB_SOURCES.get(smb_source_key(session.get('owner'),job['q'])) is not job['smb_source']: raise ValueError('Source connection changed; preview again')
     connect(SERVERS[job['q']['a']]); connect(SERVERS[job['q']['b']])
     with LOCK:
         if job['state']!='preview' or running_transfer(session.get('owner')): raise ValueError('Job already started or transfer active')
@@ -707,7 +739,16 @@ def run():
             try:
                 if op['action']=='conflict': raise ValueError('Conflict not overwritten')
                 if job.get('smb'):
-                    result=job['smb']['destination'].publish(op['dst'],original_stream(SERVERS[job['q']['a']],op),op['size'])
+                    destination=job['smb']['destination']
+                    result,actual=destination.publish(op['dst'],original_stream(SERVERS[job['q']['a']],op),op['size'])
+                    import ntpath
+                    for sub in op.get('subtitles',[]):
+                        try:
+                            target=ntpath.splitext(actual)[0]+sub['suffix']
+                            outcome=destination.publish(target,job['smb_source']['source'].read_chunks(sub['src']),sub['size'],sidecar=True)
+                            job['log'].append(outcome+': '+target)
+                        except Exception as e:
+                            failed=True; job['log'].append(type(e).__name__+': '+sub['dst'])
                 else: result=copy_verified(Path(op['src']),Path(op['dst']))
                 job['log'].append(result+': '+op['dst'])
             except Exception as e: failed=True; job['log'].append(type(e).__name__+': '+op['dst'])

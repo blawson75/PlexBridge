@@ -57,12 +57,14 @@ button:not(:disabled):active{filter:brightness(1.15)}
  input,select{font-size:16px}
 }
 
-.compare-top{position:relative;min-height:56px}
-.swap-direction{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:flex;flex-direction:column-reverse;align-items:center;justify-content:center;gap:0;color:#e5a00d;background:transparent;border:1px solid transparent;padding:2px 8px;line-height:1.2}
+.compare-top{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:12px;min-height:56px}
+.compare-top .media-tabs{justify-self:start}
+.compare-top #refreshLibraries{justify-self:end}
+.swap-direction{display:flex;flex-direction:column-reverse;align-items:center;justify-content:center;gap:0;color:#e5a00d;background:transparent;border:1px solid transparent;padding:2px 8px;line-height:1.1}
 .swap-direction span{font-size:13px;font-weight:600}
-.swap-direction svg{display:block;max-width:100%}
-@media(hover:hover) and (pointer:fine){.swap-direction:not(:disabled):hover{background:#343c47;color:#ffc44d}}
-@media(max-width:800px){.compare-top{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}.compare-top .media-tabs{grid-column:1;grid-row:1}.compare-top #refreshLibraries{grid-column:2;grid-row:1}.swap-direction{position:static;transform:none;grid-column:1/-1;grid-row:2;justify-self:center}}
+.swap-direction svg{display:block;width:100px;height:24px;max-width:100%}
+@media(hover:hover) and (pointer:fine){.swap-direction:not(:disabled):hover{background:#343c47;color:#ffc44d;border-color:#e5a00d;filter:brightness(1.3)}}
+@media(max-width:800px){.compare-top{grid-template-columns:minmax(0,1fr) auto;gap:8px}.compare-top .media-tabs{grid-column:1;grid-row:1}.compare-top #refreshLibraries{grid-column:2;grid-row:1}.swap-direction{grid-column:1/-1;grid-row:2;justify-self:center}}
 @media(max-width:480px){.compare-top{grid-template-columns:1fr}.compare-top #refreshLibraries{grid-column:1;grid-row:2;justify-self:end}.swap-direction{grid-row:3}}
 </style><style>
 html.busy, html.busy * {

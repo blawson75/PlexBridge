@@ -9,6 +9,10 @@ SERVERS={}; PLANS={}; JOBS={}; LOCK=threading.Lock()
 from plex_login import LoginRegistry
 from storage import mounted_storage, candidates
 LOGIN=LoginRegistry()
+SESSION_LOCK=threading.RLock()
+LAST_ACTIVE={}; SESSION_TIMEOUT={}; ACTIVE_REQUESTS={}; STREAMS={}
+DEFAULT_TIMEOUT=60
+
 
 def digest(p):
     with open(p,'rb') as f: return hashlib.file_digest(f,'sha256').hexdigest()
@@ -92,11 +96,100 @@ def discover():
             found[url]={'url':url,'name':fields.get('name',addr[0])}
     return list(found.values())
 
+def running_transfer(owner):
+    return any(j['state']=='running' and SERVERS.get(j['q']['a'],{}).get('owner')==owner for j in JOBS.values())
+
+def clear_owner(owner):
+    # Called under SESSION_LOCK, only when no protected operation is active.
+    LOGIN.logout(owner)
+    owned={k for k,v in SERVERS.items() if v['owner']==owner}
+    for key,(q,rows) in list(PLANS.items()):
+        if q['a'] in owned or q['b'] in owned: PLANS.pop(key,None)
+    for key,j in list(JOBS.items()):
+        if j['q']['a'] in owned or j['q']['b'] in owned: JOBS.pop(key,None)
+    for key in owned: SERVERS.pop(key,None)
+    LAST_ACTIVE.pop(owner,None); SESSION_TIMEOUT.pop(owner,None)
+    return list(STREAMS.pop(owner,{}).values())
+
+def expired(owner):
+    return (owner in LAST_ACTIVE and
+            time.monotonic()-LAST_ACTIVE[owner]>=60*SESSION_TIMEOUT.get(owner,DEFAULT_TIMEOUT)
+            and not ACTIVE_REQUESTS.get(owner) and not running_transfer(owner))
+
+def close_streams(callbacks):
+    for callback in callbacks:
+        try: callback()
+        except Exception: pass
+
+def reap_sessions():
+    while True:
+        time.sleep(5)
+        callbacks=[]
+        with SESSION_LOCK:
+            for owner in list(LAST_ACTIVE):
+                if expired(owner): callbacks.extend(clear_owner(owner))
+        close_streams(callbacks)
+
 @app.before_request
 def guard():
     if request.method=='POST' and (not session.get('csrf') or request.headers.get('X-CSRF')!=session.get('csrf')): abort(403)
-    if request.endpoint not in ('home','discovery','login_start','login_poll','static'):
-        if not LOGIN.owns_session(session.get('owner')): abort(403)
+    owner=session.get('owner')
+    endpoint=request.endpoint
+    callbacks=[]
+    with SESSION_LOCK:
+        if expired(owner): callbacks=clear_owner(owner)
+        signed=LOGIN.owns_session(owner)
+        if signed and endpoint not in ('session_status','logout','job','media_preview','static','home'):
+            LAST_ACTIVE[owner]=time.monotonic()
+        if signed and endpoint not in ('session_status','logout','job','media_preview','static','home'):
+            ACTIVE_REQUESTS[owner]=ACTIVE_REQUESTS.get(owner,0)+1
+            from flask import g
+            g.active_owner=owner
+    close_streams(callbacks)
+    if endpoint not in ('home','discovery','login_start','login_poll','session_status','static') and not signed:
+        return jsonify(error='Plex session expired or signed out'),401
+
+@app.teardown_request
+def finish_request(error):
+    from flask import g
+    owner=getattr(g,'active_owner',None)
+    if owner:
+        with SESSION_LOCK:
+            count=ACTIVE_REQUESTS.get(owner,1)-1
+            if count: ACTIVE_REQUESTS[owner]=count
+            else: ACTIVE_REQUESTS.pop(owner,None)
+            if LOGIN.owns_session(owner): LAST_ACTIVE[owner]=time.monotonic()
+
+@app.get('/session/status')
+def session_status():
+    owner=session.get('owner')
+    with SESSION_LOCK:
+        info=LOGIN.account_info(owner)
+        return jsonify(signed=bool(info),account=info,timeout=SESSION_TIMEOUT.get(owner,DEFAULT_TIMEOUT),
+                       running=running_transfer(owner),busy=bool(ACTIVE_REQUESTS.get(owner)))
+
+@app.post('/session/activity')
+def session_activity():
+    return jsonify(ok=True)
+
+@app.post('/session/settings')
+def session_settings():
+    minutes=request.json.get('timeout')
+    if type(minutes) is not int or not 1<=minutes<=1440: raise ValueError('Timeout must be 1–1440 minutes')
+    with SESSION_LOCK: SESSION_TIMEOUT[session['owner']]=minutes
+    return jsonify(timeout=minutes)
+
+@app.post('/logout')
+def logout():
+    owner=session.get('owner')
+    with SESSION_LOCK:
+        if running_transfer(owner) or ACTIVE_REQUESTS.get(owner):
+            return jsonify(error='Wait for active operations to finish before signing out'),409
+        callbacks=clear_owner(owner)
+    close_streams(callbacks)
+    session.clear()
+    return jsonify(ok=True)
+
 @app.errorhandler(Exception)
 def errors(e):
     return jsonify(error='Request failed: '+type(e).__name__ if not isinstance(e,(ValueError,FileExistsError)) else str(e)),400
@@ -110,7 +203,10 @@ def login_start():
     return jsonify(LOGIN.start(session['owner']))
 @app.post('/login/poll')
 def login_poll():
-    return jsonify(LOGIN.poll(session['owner'],request.json['id']))
+    with SESSION_LOCK:
+        result=LOGIN.poll(session['owner'],request.json['id'])
+        if result['state']=='connected': LAST_ACTIVE[session['owner']]=time.monotonic()
+    return jsonify(result)
 @app.post('/login/servers')
 def login_servers():
     return jsonify(LOGIN.list_servers(session['owner'],request.json['account']))
@@ -224,10 +320,15 @@ def media_preview(plan,row,side,file_index):
     if not mime.startswith('video/'): mime='application/octet-stream'
     out.update({'Content-Type':mime,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'})
     cleaned=False
+    stream_owner=server['owner']; stream_id=secrets.token_hex(16)
+    cleanup_lock=threading.Lock()
     def cleanup():
         nonlocal cleaned
-        if cleaned: return
-        cleaned=True
+        with cleanup_lock:
+            if cleaned: return
+            cleaned=True
+        with SESSION_LOCK:
+            STREAMS.get(stream_owner,{}).pop(stream_id,None)
         upstream.close()
         if transcoded:
             try:
@@ -237,9 +338,17 @@ def media_preview(plan,row,side,file_index):
                     pass
             except requests.RequestException:
                 pass
+    with SESSION_LOCK:
+        valid=LOGIN.owns_session(stream_owner)
+        if valid: STREAMS.setdefault(stream_owner,{})[stream_id]=cleanup
+    if not valid:
+        cleanup()
+        return Response(status=401)
     def chunks():
         try:
-            yield from upstream.iter_content(chunk_size=256*1024)
+            for chunk in upstream.iter_content(chunk_size=256*1024):
+                if cleaned: break
+                yield chunk
         finally:
             cleanup()
     response=Response(chunks(),status=upstream.status_code,headers=out)
@@ -316,4 +425,6 @@ def collections():
             elif c.smart: report.append('Smart collection skipped: '+name)
             elif name not in candidates[0]['collections']: c.addItems([item]); report.append('Added '+a['title']+' to '+name)
     return jsonify(report)
-if __name__=='__main__': app.run(host='127.0.0.1',port=8765,threaded=True)
+if __name__=='__main__':
+    threading.Thread(target=reap_sessions,daemon=True).start()
+    app.run(host='127.0.0.1',port=8765,threaded=True)

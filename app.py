@@ -429,7 +429,7 @@ def job(key): return jsonify(state=JOBS[key]['state'],log=JOBS[key]['log'])
 def collections():
     q,rows=PLANS[request.json['id']]; connect(SERVERS[q['a']]); section=connect(SERVERS[q['b']]).library.section(q['bl']);
     if section.type!='movie': raise ValueError('Music collection and playlist migration is not yet supported')
-     dest=inventory(SERVERS[q['b']],q['bl']); existing={c.title:c for c in section.collections()}; report=[]
+    dest=inventory(SERVERS[q['b']],q['bl']); existing={c.title:c for c in section.collections()}; report=[]
     for i in request.json['indices']:
         a=rows[i]['a']
         if not a: continue

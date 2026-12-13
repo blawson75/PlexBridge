@@ -51,8 +51,12 @@ class LoginRegistry:
         for resource in entry[1].resources():
             if not self.eligible(resource):
                 continue
-            key = secrets.token_urlsafe(24)
-            self.resources[key] = (owner, resource)
+            with self.lock:
+                key = next((k for k, (who, old) in self.resources.items()
+                            if who == owner and old.clientIdentifier == resource.clientIdentifier), None)
+                if key is None:
+                    key = secrets.token_urlsafe(24)
+                self.resources[key] = (owner, resource)
             result.append({"id": key, "name": resource.name})
         return result
 

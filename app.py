@@ -2,6 +2,7 @@ import os, json, hashlib, shutil, tempfile, threading, socket, secrets, time
 from pathlib import Path, PurePosixPath
 from flask import Flask, request, render_template_string, jsonify, abort, session, Response
 import re
+import ntpath
 import mimetypes
 import subprocess
 import math
@@ -778,7 +779,7 @@ def plex_subtitle_candidates(part):
         if getattr(stream,'forced',False): suffix+='.forced'
         if getattr(stream,'hearingImpaired',False): suffix+='.sdh'
         suffix+='.srt'
-        results.append({'stream_key':key,'suffix':suffix})
+        results.append({'stream_key':key,'suffix':suffix,'language':language,'forced':bool(getattr(stream,'forced',False)),'sdh':bool(getattr(stream,'hearingImpaired',False))})
     # Preserve distinct tracks even when language/flags coincide.
     seen=set()
     for sub in results:
@@ -839,11 +840,13 @@ def smb_preview(q,rows,src,dst,config):
                     if a['key'] not in items: items[a['key']]=plex_source.fetchItem(int(a['key']))
                     part=next((part for media in items[a['key']].media for part in media.parts if str(part.id)==f['part_id'] and part.file==f['plex_path']),None)
                     if part is None: raise ValueError('Media part missing')
-                    progress.update(bytes=sizes[index],phase='processing subtitles',speed=0)
                     for sub in plex_subtitle_candidates(part):
                         op['subtitles'].append(dict(sub,src='Plex external subtitle',dst=ntpath.splitext(target)[0]+sub['suffix'],action='attempt download'))
-                except Exception:
-                    warnings.append('Could not inspect Plex subtitles for '+f['filename']+'; movie transfer remains available.')
+                    if not op['subtitles']:
+                        warnings.append('No downloadable external SRT streams reported by Plex for '+f['filename']+'. Embedded subtitles remain in the original file.')
+                except Exception as exc:
+                    app.logger.warning('Subtitle inspection failed: %s',type(exc).__name__)
+                    warnings.append('Could not inspect Plex subtitles for '+f['filename']+' ('+type(exc).__name__+'); movie transfer remains available.')
             ops.append(op)
     key=secrets.token_hex(12)
     JOBS[key]={'plan_id':request.json['id'],'ops':ops,'warnings':warnings,'state':'preview','q':q,'indices':request.json['indices'],'rows':rows,'log':[],
@@ -932,7 +935,7 @@ def run():
                 if job.get('smb'):
                     destination=job['smb']['destination']
                     result,actual=destination.publish(op['dst'],original_stream(SERVERS[job['q']['a']],op),op['size'],progress=update)
-                    import ntpath
+                    progress.update(bytes=sizes[index],phase='processing subtitles',speed=0)
                     for sub in op.get('subtitles',[]):
                         try:
                             target=ntpath.splitext(actual)[0]+sub['suffix']
@@ -944,7 +947,7 @@ def run():
                             progress['subtitle_copied' if outcome=='copied' else 'subtitle_skipped']+=1
                             job['log'].append(outcome+': '+target)
                         except Exception as e:
-                            failed=True; progress['subtitle_failed']+=1; job['log'].append(type(e).__name__+': '+sub['dst'])
+                            failed=True; progress['subtitle_failed']+=1; job['log'].append('Subtitle transfer failed ('+type(e).__name__+'): '+sub['dst'])
                 else: result=copy_verified(Path(op['src']),Path(op['dst']),update)
                 job['outcomes'][index]={'result':result,'actual':str(actual)}
                 progress['copied' if result=='copied' else 'skipped']+=1

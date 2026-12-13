@@ -179,35 +179,71 @@ def media_preview(plan,row,side,file_index):
     selected=movie['files'][file_index]
     p=connect(server)
     item=p.fetchItem(int(movie['key']))
-    part=next((part for media in item.media for part in media.parts
+    match=next(((mi,pi,part) for mi,media in enumerate(item.media) for pi,part in enumerate(media.parts)
                if str(part.id)==selected['part_id'] and part.file==selected['plex_path']),None)
-    if part is None: abort(404)
+    if match is None: abort(404)
+    media_index,part_index,part=match
     # Restrict upstream requests to an actual Plex media part, with no redirects.
     if not re.fullmatch(r'/library/parts/\d+/[^?#]*',part.key or ''): abort(404)
     headers={'X-Plex-Token':p._token,'Accept-Encoding':'identity'}
-    byte_range=request.headers.get('Range')
+    transcoded=request.args.get('mode')=='transcode'
+    params=None
+    endpoint=part.key
+    if transcoded:
+        # Progressive MP4 avoids external playlist URLs and keeps credentials on the host.
+        endpoint='/video/:/transcode/universal/start.mp4'
+        params={'path':'/library/metadata/'+str(int(movie['key'])),
+                'mediaIndex':media_index,'partIndex':part_index,'protocol':'http',
+                'directPlay':0,'directStream':0,'videoResolution':'1280x720',
+                'maxVideoBitrate':3000,'videoQuality':75,'subtitles':'none',
+                'session':secrets.token_hex(16),'offset':0}
+        headers.update({'X-Plex-Client-Identifier':'plexbridge-preview',
+                        'X-Plex-Product':'PlexBridge','X-Plex-Version':'0.2.0',
+                        'X-Plex-Platform':'Chrome',
+                        'X-Plex-Client-Profile-Extra':'add-transcode-target(type=videoProfile&context=streaming&protocol=http&container=mp4&videoCodec=h264&audioCodec=aac)'})
+    byte_range=request.headers.get('Range') if not transcoded else None
     if byte_range:
         if not re.fullmatch(r'bytes=(?:\d+-\d*|-\d+)',byte_range): return Response(status=416)
         headers['Range']=byte_range
     try:
-        upstream=requests.get(p.url(part.key,includeToken=False),headers=headers,
-                              stream=True,timeout=(10,30),allow_redirects=False)
+        upstream=requests.get(p.url(endpoint,includeToken=False),headers=headers,params=params,
+                              stream=True,timeout=(10,90 if transcoded else 30),allow_redirects=False)
     except requests.RequestException:
         return Response('Media server unavailable',status=502)
     if upstream.status_code not in (200,206,416):
         upstream.close()
         return Response('Plex could not supply this media file',status=502)
     out={k:upstream.headers[k] for k in ('Content-Length','Content-Range','Accept-Ranges') if k in upstream.headers}
-    mime=mimetypes.guess_type(selected['filename'])[0] or 'application/octet-stream'
+    if transcoded:
+        out.pop('Accept-Ranges',None)
+        out.pop('Content-Range',None)
+        if upstream.status_code!=200 or 'mp4' not in upstream.headers.get('Content-Type','').lower():
+            upstream.close()
+            return Response('Plex did not provide a compatible MP4 transcode',status=502)
+    mime='video/mp4' if transcoded else (mimetypes.guess_type(selected['filename'])[0] or 'application/octet-stream')
     if not mime.startswith('video/'): mime='application/octet-stream'
     out.update({'Content-Type':mime,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'})
+    cleaned=False
+    def cleanup():
+        nonlocal cleaned
+        if cleaned: return
+        cleaned=True
+        upstream.close()
+        if transcoded:
+            try:
+                with requests.get(p.url('/video/:/transcode/universal/stop',includeToken=False),
+                                  params={'session':params['session']},headers=headers,
+                                  timeout=5,allow_redirects=False) as stopped:
+                    pass
+            except requests.RequestException:
+                pass
     def chunks():
         try:
             yield from upstream.iter_content(chunk_size=256*1024)
         finally:
-            upstream.close()
+            cleanup()
     response=Response(chunks(),status=upstream.status_code,headers=out)
-    response.call_on_close(upstream.close)
+    response.call_on_close(cleanup)
     return response
 
 @app.post('/preview')

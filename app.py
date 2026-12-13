@@ -1,6 +1,9 @@
 import os, json, hashlib, shutil, tempfile, threading, socket, secrets, time
 from pathlib import Path, PurePosixPath
-from flask import Flask, request, render_template_string, jsonify, abort, session
+from flask import Flask, request, render_template_string, jsonify, abort, session, Response
+import re
+import mimetypes
+import requests
 app=Flask(__name__); app.secret_key=secrets.token_bytes(32)
 SERVERS={}; PLANS={}; JOBS={}; LOCK=threading.Lock()
 from plex_login import LoginRegistry
@@ -48,7 +51,7 @@ def inventory(s,library):
         for media in m.media:
             for part in media.parts:
                 p=mapped(part.file,s) if s.get('root') else None
-                files.append({'filename':str(part.file or '').replace('\\','/').rsplit('/',1)[-1],'path':str(p) if p else None,'size':(p.stat().st_size if p.is_file() else None) if p else getattr(part,'size',None),'resolution':media.videoResolution,'codec':media.videoCodec,'audio':media.audioCodec})
+                files.append({'part_id':str(part.id), 'plex_path':part.file, 'duration':getattr(part,'duration',None) or getattr(media,'duration',None), 'filename':str(part.file or '').replace('\\','/').rsplit('/',1)[-1],'path':str(p) if p else None,'size':(p.stat().st_size if p.is_file() else None) if p else getattr(part,'size',None),'resolution':media.videoResolution,'codec':media.videoCodec,'audio':media.audioCodec})
         rows.append({'key':str(m.ratingKey),'title':m.title,'year':m.year,'edition':getattr(m,'editionTitle',None) or '', 'ids':sorted(g.id for g in m.guids), 'files':files,'collections':sorted(c.tag for c in m.collections),'summary':m.summary or '', 'watched':bool(m.viewCount), 'added':m.addedAt.isoformat() if m.addedAt else None})
     return rows
 
@@ -162,6 +165,51 @@ def comparison():
                     sa=sorted((p.name[len(f.stem):],digest(p)) for f in af for p in subtitles(f)); sb=sorted((p.name[len(f.stem):],digest(p)) for f in bf for p in subtitles(f))
                     r['status']='Subtitle differences' if sa!=sb else ('Metadata differs' if r['a']['collections']!=r['b']['collections'] or r['a']['summary']!=r['b']['summary'] or r['a'].get('watched')!=r['b'].get('watched') or r['a'].get('added')!=r['b'].get('added') else 'Identical')
     key=secrets.token_hex(12); PLANS[key]=(q,rows); return jsonify(id=key,rows=rows,counts={'a':len(a),'b':len(b)})
+@app.get('/media-preview/<plan>/<int:row>/<side>/<int:file_index>')
+def media_preview(plan,row,side,file_index):
+    # Resolve only a part recorded in this session's comparison. Never accept a URL or path from the browser.
+    entry=PLANS.get(plan)
+    if not entry or side not in ('a','b'): abort(404)
+    q,rows=entry
+    server=SERVERS.get(q[side])
+    if not server or server['owner']!=session.get('owner'): abort(403)
+    if not 0<=row<len(rows) or not rows[row][side]: abort(404)
+    movie=rows[row][side]
+    if not 0<=file_index<len(movie['files']): abort(404)
+    selected=movie['files'][file_index]
+    p=connect(server)
+    item=p.fetchItem(int(movie['key']))
+    part=next((part for media in item.media for part in media.parts
+               if str(part.id)==selected['part_id'] and part.file==selected['plex_path']),None)
+    if part is None: abort(404)
+    # Restrict upstream requests to an actual Plex media part, with no redirects.
+    if not re.fullmatch(r'/library/parts/\d+/[^?#]*',part.key or ''): abort(404)
+    headers={'X-Plex-Token':p._token,'Accept-Encoding':'identity'}
+    byte_range=request.headers.get('Range')
+    if byte_range:
+        if not re.fullmatch(r'bytes=(?:\d+-\d*|-\d+)',byte_range): return Response(status=416)
+        headers['Range']=byte_range
+    try:
+        upstream=requests.get(p.url(part.key,includeToken=False),headers=headers,
+                              stream=True,timeout=(10,30),allow_redirects=False)
+    except requests.RequestException:
+        return Response('Media server unavailable',status=502)
+    if upstream.status_code not in (200,206,416):
+        upstream.close()
+        return Response('Plex could not supply this media file',status=502)
+    out={k:upstream.headers[k] for k in ('Content-Length','Content-Range','Accept-Ranges') if k in upstream.headers}
+    mime=mimetypes.guess_type(selected['filename'])[0] or 'application/octet-stream'
+    if not mime.startswith('video/'): mime='application/octet-stream'
+    out.update({'Content-Type':mime,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'})
+    def chunks():
+        try:
+            yield from upstream.iter_content(chunk_size=256*1024)
+        finally:
+            upstream.close()
+    response=Response(chunks(),status=upstream.status_code,headers=out)
+    response.call_on_close(upstream.close)
+    return response
+
 @app.post('/preview')
 def preview():
     q,rows=PLANS[request.json['id']]; src=SERVERS[q['a']]; dst=SERVERS[q['b']]; ops=[]; warnings=[]

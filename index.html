@@ -71,6 +71,7 @@ button:not(:disabled):active{filter:brightness(1.15)}
 @media(max-width:800px){.swap-direction[hidden]{display:none}}
 #resultFilters[hidden],#pageSizeControl[hidden],#resultsScroll[hidden],#pagination[hidden],#transferPreviewButton[hidden],#collectionButton[hidden],#transferSection[hidden]{display:none!important}
 .results-toolbar:has(#counts:empty):has(#pageSizeControl[hidden]){display:none}
+#signIn[hidden]{display:none!important}
 </style><style>
 html.busy, html.busy * {
     cursor: wait !important;
@@ -213,7 +214,7 @@ async function signIn(){
    try{result=await api('/login/poll',{id:p.id});}
    finally{attempt.checking=false;cancel.disabled=false;}
    if(result.state==='connected'){
-    accountId=result.account;
+    accountId=result.account;$('signIn').hidden=true;
     closeLoginPopup(attempt);
     link.hidden=true;cancel.disabled=true;
     message.textContent='Signed in. Loading Plex servers...';
@@ -230,7 +231,7 @@ async function signIn(){
  finally{
   closeLoginPopup(attempt);link.hidden=true;
   if(modal.open)modal.close();
-  loginAttempt=null;button.disabled=!!accountId;
+  loginAttempt=null;button.hidden=!!accountId;button.disabled=!!accountId;
  }
 }
 let resources=[], resourceSelections={a:'',b:''}, selectionVersion={a:0,b:0};
@@ -563,7 +564,7 @@ function resetSession(message){
  refreshServers();libs('a');libs('b');invalidate();
  $('mediaInfo').replaceChildren();$('mediaTitle').textContent='Media preview';
  $('storageFields').replaceChildren();storageContext=null;
- $('sessionControls').hidden=true;$('signIn').disabled=false;
+ $('sessionControls').hidden=true;$('signIn').hidden=false;$('signIn').disabled=false;
  $('loginStatus').textContent=message;report('');
 }
 async function restoreSession(){
@@ -572,13 +573,13 @@ async function restoreSession(){
  try{
   const state=await api('/session/status');
   if(!state.signed)return;
-  accountId=state.account.account;
+  accountId=state.account.account;$('signIn').hidden=true;
   $('sessionControls').hidden=false;$('idleMinutes').value=state.timeout;
   const list=await loadServerList();
   resources=list;refreshServers();
   $('loginStatus').textContent='Signed in as '+state.account.name+' — '+list.length+' server(s) available.';
  }catch(e){$('loginStatus').textContent=e.message;}
- finally{sessionRestoring=false;$('signIn').disabled=!!accountId;}
+ finally{sessionRestoring=false;$('signIn').hidden=!!accountId;$('signIn').disabled=!!accountId;}
 }
 async function signOut(){
  const button=$('signOut');button.disabled=true;

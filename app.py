@@ -758,12 +758,61 @@ def original_stream(server,op):
         if response.status_code!=200: raise ValueError('Plex original download failed')
         yield from response.iter_content(chunk_size=1024*1024)
 
+def plex_subtitle_candidates(part):
+    """Only external SRT streams with a server-local download key."""
+    results=[]
+    for stream in getattr(part,'streams',[]):
+        if getattr(stream,'streamType',None)!=3: continue
+        key=str(getattr(stream,'key','') or '')
+        if not re.fullmatch(r'/library/streams/\d+(?:\.srt)?',key): continue
+        if str(getattr(stream,'codec','')).lower()!='srt': continue
+        language=str(getattr(stream,'languageCode','') or 'und').lower()
+        if not re.fullmatch(r'[a-z]{2,3}',language): language='und'
+        suffix='.'+language
+        if getattr(stream,'forced',False): suffix+='.forced'
+        if getattr(stream,'hearingImpaired',False): suffix+='.sdh'
+        suffix+='.srt'
+        results.append({'stream_key':key,'suffix':suffix})
+    # Preserve distinct tracks even when language/flags coincide.
+    seen=set()
+    for sub in results:
+        if sub['suffix'] in seen:
+            sub['suffix']=sub['suffix'][:-4]+'.'+re.search(r'\d+',sub['stream_key']).group()+'.srt'
+        seen.add(sub['suffix'])
+    return results
+
+def plex_subtitle_bytes(server,op,sub):
+    p=connect(server)
+    item=p.fetchItem(int(op['rating_key']))
+    part=next((part for media in item.media for part in media.parts
+               if str(part.id)==op['part_id'] and part.file==op['src']),None)
+    if part is None or sub['stream_key'] not in {v['stream_key'] for v in plex_subtitle_candidates(part)}:
+        raise ValueError('Subtitle stream changed since preview')
+    limit=16*1024*1024
+    data=bytearray()
+    with requests.get(p.url(sub['stream_key'],includeToken=False),headers={'X-Plex-Token':p._token,'Accept-Encoding':'identity'},
+                      stream=True,timeout=(10,30),allow_redirects=False) as response:
+        if response.status_code!=200: raise ValueError('Plex subtitle download unavailable')
+        for chunk in response.iter_content(chunk_size=65536):
+            data.extend(chunk)
+            if len(data)>limit: raise ValueError('Subtitle exceeds size limit')
+    # Reject HTML/XML error pages or unrelated data, while preserving original encoding.
+    raw=bytes(data)
+    try: decoded=raw.decode('utf-16') if raw.startswith((b'\xff\xfe',b'\xfe\xff')) else raw.decode('utf-8-sig')
+    except UnicodeError: decoded=raw.decode('latin-1')
+    if not re.search(r'\d{1,3}:\d{2}:\d{2}[,.]\d{3}\s*-->\s*\d{1,3}:\d{2}:\d{2}[,.]\d{3}',decoded):
+        raise ValueError('Plex did not return valid SRT content')
+    return raw
+
 def smb_preview(q,rows,src,dst,config):
     destination=config['destination']
     source_config=SMB_SOURCES.get(smb_source_key(session.get('owner'),q)) if request.json.get('include_subtitles') else None
-    if request.json.get('include_subtitles') and not source_config: raise ValueError('Connect source storage for external subtitles')
+    include_subtitles=request.json.get('include_subtitles',True)
+    plex_source=connect(src) if include_subtitles and not source_config else None
+    items={}
     ops=[]; warnings=['Duplicate checks use SHA-256 during execution; existing files are never overwritten.']
-    if not source_config: warnings.append('External SRT files will not be copied without source storage access.')
+    if include_subtitles and not source_config: warnings.append('Source share is optional. Plex-exposed external SRT streams will be attempted; unexposed or unavailable subtitles cannot be copied without source storage.')
+    if not include_subtitles: warnings.append('External subtitle copying disabled.')
     warnings.append('XMP sidecars are not yet supported in direct SMB mode.')
     for i in request.json['indices']:
         if type(i) is not int or not 0<=i<len(rows): raise ValueError('Invalid row selection')
@@ -779,6 +828,16 @@ def smb_preview(q,rows,src,dst,config):
                 media_path=source.path(relative_path(f['plex_path'],source_config['prefix']))
                 for path,suffix,size in source.subtitles(media_path):
                     op['subtitles'].append({'src':path,'dst':str(PurePosixPath(target.replace('\\','/')).with_suffix('')) .replace('/','\\')+suffix,'suffix':suffix,'size':size,'action':'verify or copy'})
+            elif plex_source and a.get('kind','movie')=='movie':
+                try:
+                    if a['key'] not in items: items[a['key']]=plex_source.fetchItem(int(a['key']))
+                    part=next((part for media in items[a['key']].media for part in media.parts if str(part.id)==f['part_id'] and part.file==f['plex_path']),None)
+                    if part is None: raise ValueError('Media part missing')
+                    import ntpath
+                    for sub in plex_subtitle_candidates(part):
+                        op['subtitles'].append(dict(sub,src='Plex external subtitle',dst=ntpath.splitext(target)[0]+sub['suffix'],action='attempt download'))
+                except Exception:
+                    warnings.append('Could not inspect Plex subtitles for '+f['filename']+'; movie transfer remains available.')
             ops.append(op)
     key=secrets.token_hex(12)
     JOBS[key]={'ops':ops,'warnings':warnings,'state':'preview','q':q,'indices':request.json['indices'],'rows':rows,'log':[],
@@ -849,7 +908,11 @@ def run():
                     for sub in op.get('subtitles',[]):
                         try:
                             target=ntpath.splitext(actual)[0]+sub['suffix']
-                            outcome=destination.publish(target,job['smb_source']['source'].read_chunks(sub['src']),sub['size'],sidecar=True)
+                            if sub.get('stream_key'):
+                                raw=plex_subtitle_bytes(SERVERS[job['q']['a']],op,sub)
+                                outcome=destination.publish(target,iter((raw,)),len(raw),sidecar=True)
+                            else:
+                                outcome=destination.publish(target,job['smb_source']['source'].read_chunks(sub['src']),sub['size'],sidecar=True)
                             job['log'].append(outcome+': '+target)
                         except Exception as e:
                             failed=True; job['log'].append(type(e).__name__+': '+sub['dst'])

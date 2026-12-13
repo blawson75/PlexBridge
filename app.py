@@ -46,20 +46,29 @@ def connect(s):
     if not LOGIN.verify(s['owner'],p.machineIdentifier):
         raise ValueError('Server ownership could not be verified')
     return p
+def library_items(section):
+    if section.type=='artist': return section.search(libtype='track')
+    if section.type=='movie': return section.all()
+    raise ValueError('Choose a movie or music library')
+
 def inventory(s,library):
     section=connect(s).library.section(library)
-    if section.type!='movie': raise ValueError('Movie libraries only')
     rows=[]
-    for m in section.all():
+    for m in library_items(section):
         files=[]
         for media in m.media:
             for part in media.parts:
                 p=mapped(part.file,s) if s.get('root') else None
-                files.append({'part_id':str(part.id), 'plex_path':part.file, 'duration':getattr(part,'duration',None) or getattr(media,'duration',None), 'filename':str(part.file or '').replace('\\','/').rsplit('/',1)[-1],'path':str(p) if p else None,'size':(p.stat().st_size if p.is_file() else None) if p else getattr(part,'size',None),'resolution':media.videoResolution,'codec':media.videoCodec,'audio':media.audioCodec})
-        rows.append({'key':str(m.ratingKey),'title':m.title,'year':m.year,'edition':getattr(m,'editionTitle',None) or '', 'ids':sorted(g.id for g in m.guids), 'files':files,'collections':sorted(c.tag for c in m.collections),'summary':m.summary or '', 'watched':bool(m.viewCount), 'added':m.addedAt.isoformat() if m.addedAt else None})
+                files.append({'part_id':str(part.id), 'plex_path':part.file, 'duration':getattr(part,'duration',None) or getattr(media,'duration',None), 'filename':str(part.file or '').replace('\\','/').rsplit('/',1)[-1],'path':str(p) if p else None,'size':(p.stat().st_size if p.is_file() else None) if p else getattr(part,'size',None),'resolution':getattr(media,'videoResolution',None),'codec':getattr(media,'videoCodec',None),'audio':getattr(media,'audioCodec',None),'bitrate':getattr(media,'bitrate',None),'container':getattr(media,'container',None),'sample_rate':next((getattr(st,'samplingRate',None) for st in getattr(part,'streams',[]) if getattr(st,'streamType',None)==2),None),'bit_depth':next((getattr(st,'bitDepth',None) for st in getattr(part,'streams',[]) if getattr(st,'streamType',None)==2),None)})
+        rows.append({'key':str(m.ratingKey),'title':m.title,'kind':'track' if section.type=='artist' else 'movie','artist':getattr(m,'originalTitle',None) or getattr(m,'grandparentTitle',''),'album_artist':getattr(m,'grandparentTitle',''),'album':getattr(m,'parentTitle',''),'track':getattr(m,'index',None),'disc':getattr(m,'parentIndex',None),'year':getattr(m,'year',None),'edition':getattr(m,'editionTitle',None) or '', 'ids':sorted(g.id for g in (getattr(m,'guids',None) or [])), 'files':files,'collections':sorted(c.tag for c in (getattr(m,'collections',None) or [])),'summary':getattr(m,'summary',None) or '', 'watched':bool(getattr(m,'viewCount',0)), 'added':m.addedAt.isoformat() if getattr(m,'addedAt',None) else None})
     return rows
 
 def matches(a,b):
+    if a.get('kind','movie')!=b.get('kind','movie'): return False
+    if a.get('kind')=='track':
+        # Keep different album releases and disc/track positions separate.
+        fields=('artist','album_artist','album','title','disc','track','year')
+        return all(str(a.get(k) or '').strip().casefold()==str(b.get(k) or '').strip().casefold() for k in fields)
     if a['edition'].casefold()!=b['edition'].casefold(): return False
     if a['ids'] and b['ids']: return bool(set(a['ids'])&set(b['ids']))
     return a['title'].casefold()==b['title'].casefold() and a['year']==b['year']
@@ -72,7 +81,7 @@ def compare(a,b):
         else:
             y=candidates[0]; used.add(y['key'])
             if any(f['size'] is None for f in x['files']+y['files']): status='Unavailable file'
-            elif sorted((f['size'],str(f['resolution']),str(f['codec'])) for f in x['files'])!=sorted((f['size'],str(f['resolution']),str(f['codec'])) for f in y['files']): status='Different files'
+            elif sorted((f['size'],str(f['resolution']),str(f['codec']),str(f.get('audio')),str(f.get('bitrate')),str(f.get('sample_rate')),str(f.get('bit_depth'))) for f in x['files'])!=sorted((f['size'],str(f['resolution']),str(f['codec']),str(f.get('audio')),str(f.get('bitrate')),str(f.get('sample_rate')),str(f.get('bit_depth'))) for f in y['files']): status='Different files'
             elif all(f.get('path') for f in x['files']+y['files']) and sorted((p.name[len(Path(f['path']).stem):],p.stat().st_size) for f in x['files'] for p in subtitles(Path(f['path'])))!=sorted((p.name[len(Path(f['path']).stem):],p.stat().st_size) for f in y['files'] for p in subtitles(Path(f['path']))): status='Subtitle differences'
             elif x['collections']!=y['collections'] or x['summary']!=y['summary'] or x.get('watched')!=y.get('watched') or x.get('added')!=y.get('added'): status='Metadata differs'
             else: status='Probable match'
@@ -214,28 +223,28 @@ def login_servers():
 def login_connect():
     q=request.json
     p=LOGIN.connect(session['owner'],q['resource'])
-    sections=[l for l in p.library.sections() if l.type=='movie']
-    return jsonify(name=p.friendlyName,libraries=[{'name':l.title,'locations':l.locations} for l in sections])
+    sections=[l for l in p.library.sections() if l.type in ('movie','artist')]
+    return jsonify(name=p.friendlyName,libraries=[{'name':l.title,'type':l.type,'locations':l.locations} for l in sections])
 @app.post('/login/register')
 def login_register():
     q=request.json
     root=Path(q['root']).resolve() if q.get('root') else None
     if root is not None and (not root.is_dir() or not q.get('prefix')): raise ValueError('Choose an accessible mounted movie folder')
     p=LOGIN.connect(session['owner'],q['resource'])
-    sections=[l for l in p.library.sections() if l.type=='movie']
+    sections=[l for l in p.library.sections() if l.type in ('movie','artist')]
     if root is not None and not any(q['prefix'] in l.locations and len(l.locations)==1 for l in sections): raise ValueError('Choose a reported Plex library location')
     key=secrets.token_hex(8)
     SERVERS[key]={'connection':p,'owner':session['owner'],'prefix':q.get('prefix',''),'root':str(root) if root else None}
-    return jsonify(id=key,name=p.friendlyName,libraries=[l.title for l in sections if root is None or (q['prefix'] in l.locations and len(l.locations)==1)],storage=bool(root))
+    return jsonify(id=key,name=p.friendlyName,libraries=[l.title for l in sections if root is None or (q['prefix'] in l.locations and len(l.locations)==1)],library_types={l.title:l.type for l in sections},storage=bool(root))
 @app.post('/storage/detect')
 def storage_detect():
     q=request.json
     p=LOGIN.connect(session['owner'],q['resource'])
     section=p.library.section(q['library'])
-    if section.type!='movie' or len(section.locations)!=1:
-        raise ValueError('Storage detection currently supports single-location movie libraries')
+    if section.type not in ('movie','artist') or len(section.locations)!=1:
+        raise ValueError('Storage detection currently supports single-location media libraries')
     samples=[]
-    for movie in section.all()[:10]:
+    for movie in library_items(section)[:10]:
         for media in movie.media:
             for part in media.parts:
                 if part.file and getattr(part,'size',None) is not None:
@@ -249,6 +258,9 @@ def add():
 def comparison():
     q=request.json
     if SERVERS[q['a']]['connection'].machineIdentifier == SERVERS[q['b']]['connection'].machineIdentifier: raise ValueError('Choose two different Plex servers')
+    sa,sb=SERVERS[q['a']],SERVERS[q['b']]
+    if any(s['owner']!=session.get('owner') for s in (sa,sb)): abort(403)
+    if connect(sa).library.section(q['al']).type!=connect(sb).library.section(q['bl']).type: raise ValueError('Choose libraries of the same media type')
     a=inventory(SERVERS[q['a']],q['al']); b=inventory(SERVERS[q['b']],q['bl']); rows=compare(a,b)
     if q.get('exact'):
         if not all(SERVERS[q[k]].get('root') for k in ('a','b')): raise ValueError('Configure storage on both servers for exact checksums')
@@ -285,6 +297,9 @@ def media_preview(plan,row,side,file_index):
     transcoded=request.args.get('mode')=='transcode'
     params=None
     endpoint=part.key
+    audio_only=movie.get('kind')=='track'
+    if transcoded and audio_only:
+        return Response('Audio transcoding is not yet supported; try direct playback',status=501)
     if transcoded:
         # Progressive MP4 avoids external playlist URLs and keeps credentials on the host.
         endpoint='/video/:/transcode/universal/start.mp4'
@@ -317,7 +332,7 @@ def media_preview(plan,row,side,file_index):
             upstream.close()
             return Response('Plex did not provide a compatible MP4 transcode',status=502)
     mime='video/mp4' if transcoded else (mimetypes.guess_type(selected['filename'])[0] or 'application/octet-stream')
-    if not mime.startswith('video/'): mime='application/octet-stream'
+    if not mime.startswith(('video/','audio/')): mime='application/octet-stream'
     out.update({'Content-Type':mime,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'})
     cleaned=False
     stream_owner=server['owner']; stream_id=secrets.token_hex(16)
@@ -378,7 +393,7 @@ def preview():
                     if candidate.is_file() and candidate.resolve().is_relative_to(Path(dst['root']).resolve()) and candidate.stat().st_size==p.stat().st_size and digest(candidate)==digest(p): matches_.append(candidate)
                 if len(matches_)>1: warnings.append('Multiple identical destinations: '+str(p)); continue
                 if matches_: target=matches_[0]
-            for x,y in [(p,target)]+[(s,target.with_name(target.stem+s.name[len(p.stem):])) for s in subtitles(p)]:
+            for x,y in [(p,target)]+[(s,target.with_name(target.stem+s.name[len(p.stem):])) for s in subtitles(p) if a.get('kind','movie')=='movie']:
                 y=y.resolve()
                 if not y.is_relative_to(Path(dst['root']).resolve()): raise ValueError('Destination path escapes root')
                 if y.exists(): action='skip' if y.is_file() and x.stat().st_size==y.stat().st_size and digest(x)==digest(y) else 'conflict'
@@ -412,7 +427,9 @@ def run():
 def job(key): return jsonify(state=JOBS[key]['state'],log=JOBS[key]['log'])
 @app.post('/collections')
 def collections():
-    q,rows=PLANS[request.json['id']]; connect(SERVERS[q['a']]); section=connect(SERVERS[q['b']]).library.section(q['bl']); dest=inventory(SERVERS[q['b']],q['bl']); existing={c.title:c for c in section.collections()}; report=[]
+    q,rows=PLANS[request.json['id']]; connect(SERVERS[q['a']]); section=connect(SERVERS[q['b']]).library.section(q['bl']);
+    if section.type!='movie': raise ValueError('Music collection and playlist migration is not yet supported')
+     dest=inventory(SERVERS[q['b']],q['bl']); existing={c.title:c for c in section.collections()}; report=[]
     for i in request.json['indices']:
         a=rows[i]['a']
         if not a: continue

@@ -36,7 +36,7 @@ def mapped(path, server):
 
 def subtitles(p):
     return sorted(x for x in p.parent.iterdir() if x.is_file() and x.suffix.lower()=='.srt' and (x.stem==p.stem or x.stem.startswith(p.stem+'.')))
-def copy_verified(src,dst):
+def copy_verified(src,dst,progress=None):
     if not src.is_file(): raise FileNotFoundError(str(src))
     if src.resolve()==dst.resolve(): return 'identical'
     if dst.exists():
@@ -45,7 +45,13 @@ def copy_verified(src,dst):
     dst.parent.mkdir(parents=True,exist_ok=True)
     fd,tmp=tempfile.mkstemp(prefix='.plexbridge-',dir=dst.parent); os.close(fd)
     try:
-        shutil.copyfile(src,tmp)
+        if progress:
+            size=0
+            with src.open('rb') as inp, open(tmp,'wb') as out:
+                while chunk:=inp.read(1024*1024):
+                    out.write(chunk);size+=len(chunk);progress('copying',size)
+            progress('verifying checksum',size)
+        else: shutil.copyfile(src,tmp)
         if digest(src)!=digest(tmp): raise IOError('Checksum verification failed')
         os.link(tmp,dst) # atomic no-overwrite publish; fail closed on unsupported storage
         return 'copied'
@@ -833,7 +839,7 @@ def smb_preview(q,rows,src,dst,config):
                     if a['key'] not in items: items[a['key']]=plex_source.fetchItem(int(a['key']))
                     part=next((part for media in items[a['key']].media for part in media.parts if str(part.id)==f['part_id'] and part.file==f['plex_path']),None)
                     if part is None: raise ValueError('Media part missing')
-                    import ntpath
+                    progress.update(bytes=sizes[index],phase='processing subtitles',speed=0)
                     for sub in plex_subtitle_candidates(part):
                         op['subtitles'].append(dict(sub,src='Plex external subtitle',dst=ntpath.splitext(target)[0]+sub['suffix'],action='attempt download'))
                 except Exception:
@@ -892,18 +898,38 @@ def run():
     with LOCK:
         if job['state']!='preview' or running_transfer(session.get('owner')): raise ValueError('Job already started or transfer active')
         job['state']='running'
+        job['started']=time.time()
+        job['progress']={'phase':'verifying server ownership','index':0,'total':len(job['ops']),'current':'','bytes':0,'size':None,'finished_bytes':0,'total_bytes':None,'copied':0,'skipped':0,'failed':0,'subtitle_copied':0,'subtitle_skipped':0,'subtitle_failed':0,'scan':'not requested','speed':0}
     def worker():
+        import ntpath
+        progress=job['progress']
+        sizes=[]
+        for op in job['ops']:
+            try: sizes.append(op['size'] if 'size' in op else Path(op['src']).stat().st_size)
+            except OSError: sizes.append(None)
+        progress['total_bytes']=sum(sizes) if all(v is not None for v in sizes) else None
+        last_update=0
+        copy_started=time.monotonic()
+        def update(phase,size):
+            nonlocal last_update
+            now=time.monotonic()
+            if phase==progress['phase'] and now-last_update<0.25: return
+            last_update=now
+            progress.update(phase=phase,bytes=size,speed=round(size/max(now-copy_started,0.001)) if phase=='copying' else 0)
+
         try:
             connect(SERVERS[job['q']['a']]); connect(SERVERS[job['q']['b']])
         except Exception:
-            job['log'].append('Server ownership verification failed'); job['state']='failed'; return
+            job['log'].append('Server ownership verification failed'); progress['phase']='failed'; job['finished']=time.time(); job['state']='failed'; return
         failed=False
-        for op in job['ops']:
+        for index,op in enumerate(job['ops']):
+            copy_started=time.monotonic(); last_update=0
+            progress.update(index=index+1,current=ntpath.basename(op['dst']),phase='preparing file',bytes=0,size=sizes[index],speed=0)
             try:
                 if op['action']=='conflict': raise ValueError('Conflict not overwritten')
                 if job.get('smb'):
                     destination=job['smb']['destination']
-                    result,actual=destination.publish(op['dst'],original_stream(SERVERS[job['q']['a']],op),op['size'])
+                    result,actual=destination.publish(op['dst'],original_stream(SERVERS[job['q']['a']],op),op['size'],progress=update)
                     import ntpath
                     for sub in op.get('subtitles',[]):
                         try:
@@ -913,21 +939,36 @@ def run():
                                 outcome=destination.publish(target,iter((raw,)),len(raw),sidecar=True)
                             else:
                                 outcome=destination.publish(target,job['smb_source']['source'].read_chunks(sub['src']),sub['size'],sidecar=True)
+                            progress['subtitle_copied' if outcome=='copied' else 'subtitle_skipped']+=1
                             job['log'].append(outcome+': '+target)
                         except Exception as e:
-                            failed=True; job['log'].append(type(e).__name__+': '+sub['dst'])
-                else: result=copy_verified(Path(op['src']),Path(op['dst']))
+                            failed=True; progress['subtitle_failed']+=1; job['log'].append(type(e).__name__+': '+sub['dst'])
+                else: result=copy_verified(Path(op['src']),Path(op['dst']),update)
+                progress['copied' if result=='copied' else 'skipped']+=1
                 job['log'].append(result+': '+op['dst'])
-            except Exception as e: failed=True; job['log'].append(type(e).__name__+': '+op['dst'])
-        try: connect(SERVERS[job['q']['b']]).library.section(job['q']['bl']).update()
-        except Exception: failed=True; job['log'].append('Plex scan request failed')
+            except Exception as e:
+                failed=True; progress['failed']+=1; job['log'].append(type(e).__name__+': '+op['dst'])
+            progress['finished_bytes']+=sizes[index] or 0
+            progress.update(bytes=0,speed=0)
+        progress.update(phase='requesting Plex library scan',scan='requesting',current='')
+        try:
+            connect(SERVERS[job['q']['b']]).library.section(job['q']['bl']).update()
+            progress['scan']='requested; Plex may still be scanning'
+        except Exception: failed=True; progress['scan']='request failed'; job['log'].append('Plex scan request failed')
+        progress['phase']='completed with issues' if failed else 'completed'
+        job['finished']=time.time()
         job['state']='completed with issues' if failed else 'completed; wait for Plex scan before collections'
     threading.Thread(target=worker,daemon=True).start(); return jsonify(ok=True)
 @app.get('/job/<key>')
 def job(key):
     j=JOBS[key]
     if SERVERS[j['q']['a']]['owner']!=session.get('owner'): abort(403)
-    return jsonify(state=j['state'],log=j['log'])
+    return jsonify(state=j['state'],log=j['log'],progress=j.get('progress'),started=j.get('started'),finished=j.get('finished'))
+
+@app.get('/transfer/history')
+def transfer_history():
+    owner=session.get('owner')
+    return jsonify([{'id':key,'state':j['state'],'progress':j.get('progress'),'started':j.get('started'),'finished':j.get('finished')} for key,j in list(JOBS.items()) if j.get('started') and SERVERS.get(j['q']['a'],{}).get('owner')==owner][::-1])
 @app.post('/collections')
 def collections():
     q,rows=PLANS[request.json['id']]; connect(SERVERS[q['a']]); section=connect(SERVERS[q['b']]).library.section(q['bl']);

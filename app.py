@@ -11,7 +11,9 @@ app=Flask(__name__); app.secret_key=secrets.token_bytes(32)
 SERVERS={}; PLANS={}; JOBS={}; LOCK=threading.Lock()
 from plex_login import LoginRegistry
 from storage import mounted_storage, candidates
-from smb_storage import Destination, relative_path
+from smb_storage import Destination, relative_path, discover_mappings
+import ipaddress
+from urllib.parse import urlsplit
 SMB_DESTINATIONS={}
 LOGIN=LoginRegistry()
 SESSION_LOCK=threading.RLock()
@@ -556,6 +558,39 @@ def plan_owned(plan):
 def smb_key(owner,q):
     return owner,q['b'],q['bl']
 
+def local_smb_hosts(owner,p):
+    # Only use private literal addresses advertised by this owned Plex resource.
+    hosts=[]
+    with LOGIN.lock:
+        resources=[r for who,r in LOGIN.resources.values() if who==owner and r.clientIdentifier==p.machineIdentifier]
+    for resource in resources:
+        for c in getattr(resource,'connections',[]):
+            if not getattr(c,'local',False) or getattr(c,'relay',False): continue
+            address=str(getattr(c,'address','') or '')
+            try:
+                ip=ipaddress.ip_address(address)
+                if ip.version==4 and ip.is_private and not (ip.is_loopback or ip.is_link_local or ip.is_unspecified) and address not in hosts:
+                    hosts.append(address)
+            except ValueError: continue
+    return hosts[:2]
+
+@app.post('/storage/smb/discover')
+def smb_discover():
+    q,rows,src,dst=plan_owned(request.json['id'])
+    owner=session.get('owner')
+    if running_transfer(owner): raise ValueError('Wait for the active transfer')
+    p=connect(dst)
+    target=p.library.section(q['bl'])
+    if len(target.locations)!=1: raise ValueError('Automatic storage discovery requires a single-location library')
+    hosts=local_smb_hosts(owner,p)
+    samples=[f for r in rows if r['b'] for f in r['b']['files'] if f.get('size') is not None][:3]
+    mappings=[]
+    # A single host attempt per request avoids scanning networks or trying credentials on unrelated machines.
+    if hosts and samples:
+        mappings=discover_mappings(hosts[0],target.locations[0],samples,str(request.json.get('username','')),str(request.json.get('password','')))
+    return jsonify(host=hosts[0] if hosts else '',prefix=target.locations[0],mappings=mappings,
+                   reason='' if mappings else ('No destination sample files available; confirm a manual mapping.' if not samples else 'No verified SMB mapping found. Check credentials or use advanced settings.'))
+
 @app.post('/storage/smb/connect')
 def smb_connect():
     q,rows,src,dst=plan_owned(request.json['id'])
@@ -581,7 +616,7 @@ def smb_connect():
         raise ValueError('Could not verify destination mapping or write access; check the library folder and SMB permissions') from None
     key=smb_key(owner,q)
     previous=SMB_DESTINATIONS.get(key)
-    SMB_DESTINATIONS[key]={'destination':config,'source_prefix':source.locations[0]}
+    SMB_DESTINATIONS[key]={'destination':config,'source_prefix':source.locations[0],'source_id':q['a'],'source_library':q['al']}
     if previous: previous['destination'].close()
     return jsonify(connected=True,root=config.root,source_prefix=source.locations[0],destination_prefix=target.locations[0])
 
@@ -622,6 +657,7 @@ def preview():
     config=SMB_DESTINATIONS.get(smb_key(session.get('owner'),q))
     if request.json.get('transport')=='smb':
         if not config: raise ValueError('Connect destination SMB storage first')
+        if config.get('source_id')!=q['a'] or config.get('source_library')!=q['al']: raise ValueError('Source library changed; reconnect destination storage')
         return smb_preview(q,rows,src,dst,config)
     if not src.get('root') or not dst.get('root'): raise ValueError('Configure storage on both servers and compare again before file transfers')
     if any(f.get('path') is None for r in rows for side in ('a','b') if r[side] for f in r[side]['files']): raise ValueError('Run comparison again after configuring storage')

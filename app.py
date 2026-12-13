@@ -11,7 +11,7 @@ app=Flask(__name__); app.secret_key=secrets.token_bytes(32)
 SERVERS={}; PLANS={}; JOBS={}; LOCK=threading.Lock()
 from plex_login import LoginRegistry
 from storage import mounted_storage, candidates
-from smb_storage import Destination, relative_path, discover_mappings
+from smb_storage import Destination, relative_path, discover_mappings, storage_error
 import ipaddress
 from urllib.parse import urlsplit
 SMB_DESTINATIONS={}
@@ -593,12 +593,12 @@ def smb_discover():
     if len(target.locations)!=1: raise ValueError('Automatic storage discovery requires a single-location library')
     hosts=local_smb_hosts(owner,p)
     samples=[f for r in rows if r[side] for f in r[side]['files'] if f.get('size') is not None][:3]
-    mappings=[]
+    mappings=[]; diagnostics=[]
     # A single host attempt per request avoids scanning networks or trying credentials on unrelated machines.
     if hosts and samples:
-        mappings=discover_mappings(hosts[0],target.locations[0],samples,str(request.json.get('username','')),str(request.json.get('password','')))
+        mappings=discover_mappings(hosts[0],target.locations[0],samples,str(request.json.get('username','')),str(request.json.get('password','')),diagnostics=diagnostics,side=side)
     return jsonify(host=hosts[0] if hosts else '',prefix=target.locations[0],mappings=mappings,
-                   reason='' if mappings else ('No sample files available; confirm a manual mapping.' if not samples else 'No verified SMB mapping found. Check credentials or use advanced settings.'))
+                   reason='' if mappings else ('No sample files available; confirm a manual mapping.' if not samples else ('No verified SMB mapping found. '+ ' '.join(dict.fromkeys(diagnostics)) if diagnostics else 'No verified SMB mapping found. Check credentials or use advanced settings.')))
 
 @app.post('/storage/smb/connect')
 def smb_connect():
@@ -613,12 +613,12 @@ def smb_connect():
     if side not in ('a','b'): raise ValueError('Invalid storage side')
     library=source if side=='a' else target
     config=Destination(str(request.json.get('host','')).strip(),str(request.json.get('share','')).strip(),
-                       str(request.json.get('folder','')).strip(),str(request.json.get('username','')),str(request.json.get('password','')))
+                       str(request.json.get('folder','')).strip(),str(request.json.get('username','')),str(request.json.get('password','')),side=side)
     try:
         samples=[f for r in rows if r[side] for f in r[side]['files'] if f.get('size') is not None][:3]
         for f in samples:
             path=config.path(relative_path(f['plex_path'],library.locations[0]))
-            if not config.exists(path) or config.size(path)!=f['size']:
+            if config.size(path)!=f['size']:
                 raise ValueError('SMB folder does not match the destination Plex library')
         if not samples and request.json.get('confirm_empty') is not True:
             raise ValueError('No sample files available: explicitly confirm the destination folder mapping')
@@ -626,10 +626,13 @@ def smb_connect():
         else:
             if not samples: raise ValueError('Source verification requires sample files')
             for f in samples:
+                import ntpath
+                config.client.listdir(ntpath.dirname(config.path(relative_path(f['plex_path'],library.locations[0]))),**config.kw)
                 with config.client.open_file(config.path(relative_path(f['plex_path'],library.locations[0])),mode='rb',**config.kw) as stream: stream.read(1)
-    except Exception:
+    except Exception as exc:
         config.close()
-        raise ValueError('Could not verify library mapping or required access; check the folder and SMB permissions') from None
+        if isinstance(exc,ValueError): raise
+        raise ValueError(storage_error(exc,'read',side)) from None
     if side=='a':
         key=smb_source_key(owner,q)
         previous=SMB_SOURCES.get(key)

@@ -248,7 +248,7 @@ dialog::backdrop{background:rgba(0,0,0,.72)}
 <label for="transferTotalBar">Overall work processed</label><progress id="transferTotalBar" style="width:100%"></progress><p id="transferTotalText"></p>
 <p id="transferRate"></p><p id="transferCounts"></p><p id="transferSubs"></p><p id="transferScan"></p>
 <details><summary>Transfer log</summary><pre id="transferDetails" style="max-height:220px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere"></pre></details>
-<button type="button" onclick="$('transferMonitor').close()">Minimize / close</button>
+<p id="transferReconcile" role="status"></p><button type="button" id="transferMore" hidden onclick="transferMore()">Transfer more?</button><button type="button" onclick="$('transferMonitor').close()">Minimize / close</button>
 </dialog>
 <section id="transferSection" hidden><h2>3 · Transfer preview / activity</h2><pre id="log"></pre><button id="execute" disabled onclick="run()">Approve and copy</button></section><script>
 const csrf={{csrf|tojson}}, $=id=>document.getElementById(id);let servers={},data=null,chosen=new Set(),visible=[],job=null;async function api(path,body){let r=await fetch(path,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-CSRF':csrf},body:JSON.stringify(body)});let x=await r.json();if(r.status===401&&accountId){resetSession('Plex session expired. Please sign in again.');}if(!r.ok)throw Error(x.error||r.status);return x}function report(x){$('log').textContent=typeof x==='string'?x:JSON.stringify(x,null,2)}let busyCount=0;
@@ -342,6 +342,7 @@ async function signIn(){
 }
 let resources=[], resourceSelections={a:'',b:''}, selectionVersion={a:0,b:0};
 function invalidate(){
+ clearTimeout(reconcileTimer);reconciliation.clear();
  stopComparisonStatus();
  data=null;job=null;page=1;chosen.clear();filePicks.clear();$('execute').disabled=true;$('storagePanel').hidden=true;draw();
 }
@@ -687,6 +688,7 @@ function defaultFiles(r){return $('filter').value==='Missing from Destination'?s
 function multipleFiles(r){return [r.a,r.b].some(m=>m&&m.files.length>1);}
 function missingVersions(r){return !!(r.a&&r.b&&r.a.files.some(f=>versionHint(f,r.b)==='Resolution not on other server'||versionHint(f,r.b)==='Possible additional file/version')||r.a&&r.b&&r.b.files.some(f=>versionHint(f,r.a)==='Resolution not on other server'||versionHint(f,r.a)==='Possible additional file/version'));}
 function statusText(r){
+ if(r.status==='Awaiting Plex library scan')return r.status;
  if(r.status==='Source only')return serverName('a')+' only';
  if(r.status==='Destination only')return serverName('b')+' only';
  return r.status+(multipleFiles(r)?' · Multiple files':'')+(missingVersions(r)?' · Potential missing versions':'');
@@ -930,6 +932,7 @@ $('mediaModal').addEventListener('close',()=>{clearTimeout(controlTimer);$('prev
 function selectVisible(){visible.forEach(i=>{const files=defaultFiles(data.rows[i]);if(files.length){chosen.add(i);filePicks.set(i,new Set(files));}});draw();}
 function connectOptionalSource(){if(!data||!chosen.size){report('Compare and select movies first.');return;}openSmbDialog('a');}
 function preview(){task(async()=>{if(!data||!chosen.size)throw Error('Select movies first');if(!storageReady()&&!smbConnections.has(smbSelectionKey())){openSmbDialog('b');return;}$('execute').disabled=true;report('Checking destination files…');job=await api('/preview',{transport:storageReady()?'mounted':'smb',include_subtitles:$('mediaType').value==='movie',id:data.id,indices:[...chosen],files:Object.fromEntries([...chosen].map(i=>[i,[...(filePicks.get(i)||new Set((data.rows[i].a?.files||[]).map((_,n)=>n)))]]))});report(job);$('execute').disabled=false})}let monitoredTransfer=null,activeTransfer=null,transferPollTimer=null,transferPolling=false,transferGeneration=0;
+const reconciliation=new Map();let reconcileTimer=null;
 function formatBytes(n){
  if(n==null||!Number.isFinite(n))return 'Unknown';
  const units=['B','KB','MB','GB','TB'];let i=0;
@@ -946,6 +949,7 @@ function setTransferBar(id,value,max){
  bar.max=max;bar.value=Math.min(max,Math.max(0,value||0));
 }
 function renderTransfer(j){
+ $('transferMore').hidden=j.state==='running'||j.state==='preview';
  const p=j.progress||{},running=j.state==='running';
  $('transferState').textContent=running?'In progress — '+(p.phase||'starting'):j.state;
  $('transferCurrent').textContent=p.current?'File '+p.index+' of '+p.total+': '+p.current:'';
@@ -960,6 +964,49 @@ function renderTransfer(j){
  $('transferScan').textContent='Destination library scan: '+(p.scan||'not requested');
  $('transferDetails').textContent=(j.log||[]).join('\n');
 }
+async function refreshTransferredRows(id){
+ if(!data||!id)return;
+ const plan=data.id, prior=reconciliation.get(id);
+ if(prior?.busy||prior?.done||prior?.plan&&prior.plan!==plan)return;
+ reconciliation.set(id,{plan,busy:true,attempts:(prior?.attempts||0)+1});
+ $('transferReconcile').textContent='Checking transferred movies in Plex…';
+ try{
+  const result=await api('/transfer/reconcile',{id});
+  if(data?.id!==plan||result.plan_id!==plan){reconciliation.delete(id);return;}
+  const state=reconciliation.get(id);
+  for(const u of result.updates){
+   if(!data.rows[u.index])continue;
+   const picked=new Set(filePicks.get(u.index)||(chosen.has(u.index)?defaultFiles(data.rows[u.index]):[]));
+   for(const fi of [...(u.confirmed||[]),...(u.copied||[])])picked.delete(fi);
+   for(const fi of u.retry||[])picked.add(fi);
+   const old=data.rows[u.index];
+   if(!old.b&&u.row.b&&data.counts){
+    if(!data.rows.some((r,i)=>i!==u.index&&r.b?.key===u.row.b.key))data.counts.b++;
+   }
+   data.rows[u.index]=u.row;
+   if(picked.size){chosen.add(u.index);filePicks.set(u.index,picked);}
+   else{chosen.delete(u.index);filePicks.delete(u.index);}
+  }
+  draw();
+  state.busy=false;state.pending=result.pending;state.done=!result.pending;
+  $('transferReconcile').textContent=result.notice||(result.pending?result.pending+' selected movie(s) awaiting Plex recognition.':'Selected movie comparisons updated.');
+  if(result.pending&&state.attempts<12){
+   clearTimeout(reconcileTimer);
+   reconcileTimer=setTimeout(()=>{if(data?.id===plan&&!transferBusy&&!comparisonBusy)refreshTransferredRows(id);},10000);
+  }
+ }catch(e){
+  const state=reconciliation.get(id);if(state)state.busy=false;
+  $('transferReconcile').textContent='Selected movie refresh failed: '+e.message;
+ }
+}
+function transferMore(){
+ const id=monitoredTransfer;
+ $('transferMonitor').close();
+ job=null;$('execute').disabled=true;report('');
+ page=1;draw();
+ $('resultsScroll').scrollIntoView({block:'start',behavior:'smooth'});
+ if(id&&data)refreshTransferredRows(id);
+}
 async function pollTransfer(){
  if(transferPolling||!monitoredTransfer&&!activeTransfer)return;
  transferPolling=true;const generation=transferGeneration,display=monitoredTransfer,active=activeTransfer;
@@ -971,7 +1018,7 @@ async function pollTransfer(){
    if(id===monitoredTransfer)renderTransfer(j);
    if(id===activeTransfer){
     report(j);
-    if(j.state!=='running'){activeTransfer=null;transferBusy=false;updateSwapState();}
+    if(j.state!=='running'){activeTransfer=null;transferBusy=false;updateSwapState();refreshTransferredRows(id);}
    }
   }
  }catch(e){if(generation===transferGeneration)$('transferState').textContent='Unable to retrieve status: '+e.message+' — retrying';}
@@ -1012,13 +1059,14 @@ function run(){task(async()=>{
  if(!confirm('Copy the files listed in this preview? No overwrites.'))return;
  const id=job.id;transferBusy=true;updateSwapState();$('execute').disabled=true;
  try{await api('/run',{id});}catch(e){transferBusy=false;updateSwapState();throw e;}
- activeTransfer=id;monitoredTransfer=id;transferGeneration++;
+ activeTransfer=id;monitoredTransfer=id;transferGeneration++;$('transferMore').hidden=true;$('transferReconcile').textContent='';
  $('transferState').textContent='Starting transfer…';
  await showTransferMonitor(id);
 })}
 function syncCollections(){task(async()=>{if($('mediaType').value!=='movie')throw Error('Collection migration is currently supported for movies only');if(!data||!chosen.size)throw Error('Select movies first');if(!confirm('Merge collection memberships for selected movies on destination?'))return;report(await api('/collections',{id:data.id,indices:[...chosen]}))})}
 let sessionCheckBusy=false,lastActivitySent=0,sessionRestoring=false;
 function resetSession(message){
+ clearTimeout(reconcileTimer);reconciliation.clear();
  transferGeneration++;activeTransfer=null;monitoredTransfer=null;transferBusy=false;if(transferPollTimer!==null)clearInterval(transferPollTimer);transferPollTimer=null;$('transferMonitorButton').hidden=true;if($('transferMonitor').open)$('transferMonitor').close();
  smbConnections.clear();smbSourceConnections.clear();smbSubtitleSkips.clear();smbVerifiedHosts.clear();if($('smbDialog').open)$('smbDialog').close();
  if($('mediaModal').open)$('mediaModal').close();

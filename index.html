@@ -207,7 +207,7 @@ dialog::backdrop{background:rgba(0,0,0,.72)}
 <label><input id="smbEmpty" type="checkbox">I confirm this is the correct destination library folder if it has no sample files.</label>
 </details></section>
 <section class="wizard-page" data-smb-step="4" hidden><h3>Verify the connection</h3><p id="smbVerifyText"></p><p>No movie files will be changed during this check.</p></section>
-<p id="smbStatus" role="status" aria-live="polite"></p>
+<p id="smbStatus" role="status" aria-live="polite"></p><details id="smbPermissionHelp"><summary>How to fix storage permissions</summary><p>Grant access to the username entered in this wizard, or to a dedicated group containing that account. Do not grant Everyone write access.</p><p><strong>Source:</strong> allow listing folders and reading movie and subtitle files. <strong>Destination:</strong> allow reading, creating folders and files, writing, renaming and removing temporary files. Check permissions on existing subfolders too.</p><p><strong>Synology:</strong> open Control Panel → Shared Folder, select the share, and edit its Permissions. Check the folder's permissions in File Station if necessary.</p><p><strong>Windows:</strong> right-click the shared folder → Properties → Sharing → Advanced Sharing → Permissions. Also check the Security tab for filesystem permissions.</p><p>For other NAS devices, look for Shared Folders, Users or Access Permissions in the administration interface. If you do not administer the storage, ask its administrator to grant the required access. Return here and retry after making changes.</p></details>
 <p class="wizard-help">Movie transfers include adjacent .srt subtitles when source storage is connected. Photo XMP support is planned.</p>
 <div class="wizard-actions"><button type="button" id="smbBack">Back</button><button type="submit" id="smbConnect">Next</button><button type="button" onclick="closeSmbWizard()">Cancel</button></div>
 <button type="button" class="secondary-action" id="smbSkipSource" hidden>Continue without external subtitles</button><button type="button" class="secondary-action" id="smbMounted" onclick="closeSmbWizard();task(requestStorage)">Use existing mounted folders instead</button>
@@ -472,7 +472,7 @@ function openSmbDialog(side='b'){
  $('smbFindTitle').textContent='Find the '+(side==='a'?'source':'destination')+' movie folder';
  $('smbVerifyText').textContent=side==='a'?'PlexBridge checks the folder against known movies and verifies read access. No write test is performed on the source.':'PlexBridge checks the folder against existing movie files and tests write access with a temporary file.';
  $('smbSkipSource').hidden=side!=='a';
- $('smbAdvanced').open=false;$('smbMatches').hidden=true;smbMappings=[];smbDialogPlan=data?.id;
+ $('smbAdvanced').open=false;$('smbPermissionHelp').open=false;$('smbMatches').hidden=true;smbMappings=[];smbDialogPlan=data?.id;
  $('smbFindHelp').textContent='PlexBridge will try to find the destination folder automatically.';
  smbWizardPage(1);$('smbDialog').showModal();
 }
@@ -519,12 +519,12 @@ async function smbSubmit(){
    $('smbMapping').replaceChildren();smbMappings.forEach((m,i)=>opt($('smbMapping'),String(i),m.host+'/'+m.share+(m.folder?'/'+m.folder:'')));
    $('smbMatches').hidden=false;$('smbStatus').textContent=smbMappings.length===1?'One matching folder found. Confirm it to continue.':'Several matching folders found. Choose the correct destination.';
   }else{
-   $('smbStatus').textContent=result.reason||'No matching folder was found.';
+   $('smbStatus').textContent=result.reason||'No matching folder was found.';if(/access denied|permission/i.test(result.reason||''))$('smbPermissionHelp').open=true;
    $('smbFindHelp').textContent='Automatic discovery could not find a matching folder. Go back to check your credentials, or enter the storage details below.';
    $('smbAdvanced').open=true;$('smbManual').checked=true;
   }
  }catch(e){
-  if(smbWizardCurrent(epoch,plan)){$('smbStatus').textContent=e.message;smbWizardPage(from===2?2:3);}
+  if(smbWizardCurrent(epoch,plan)){$('smbStatus').textContent=e.message;if(/access denied|permission/i.test(e.message))$('smbPermissionHelp').open=true;smbWizardPage(from===2?2:3);}
  }finally{
   if(smbWizardCurrent(epoch,plan)){smbWorking=false;smbWizardPage(smbStep===4?3:smbStep);}
  }

@@ -187,7 +187,7 @@ class Destination:
         with self.client.open_file(path,mode='rb',**self.kw) as f:
             while chunk:=f.read(1024*1024):
                 yield chunk
-    def publish(self,target,chunks,expected_size,sidecar=False):
+    def publish(self,target,chunks,expected_size,sidecar=False,progress=None):
         self.client.makedirs(ntpath.dirname(target),exist_ok=True,**self.kw)
         tmp=ntpath.join(ntpath.dirname(target),'.plexbridge-'+secrets.token_hex(16)+'.partial')
         created=False
@@ -198,7 +198,10 @@ class Destination:
                 for chunk in chunks:
                     if chunk:
                         f.write(chunk);h.update(chunk);size+=len(chunk)
+                        if progress: progress('copying',size)
+            if progress: progress('verifying checksum',size)
             if size!=expected_size or self.size(tmp)!=size or self.digest(tmp)!=h.hexdigest(): raise ValueError('Transfer checksum or size mismatch')
+            if progress: progress('checking duplicates',size)
             if self.exists(target):
                 if self.size(target)==size and self.digest(target)==h.hexdigest(): return 'identical' if sidecar else ('identical',target)
                 raise FileExistsError('Destination conflict')
@@ -206,6 +209,7 @@ class Destination:
                 identical=self.find_identical(size,h.hexdigest())
                 if identical: return ('identical',identical)
             # SMB rename fails if the target already exists; never use replace().
+            if progress: progress('publishing',size)
             self.client.rename(tmp,target,**self.kw)
             created=False
             return 'copied' if sidecar else ('copied',target)

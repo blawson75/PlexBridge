@@ -153,6 +153,19 @@ button:disabled {
 .media-close-button:hover{color:#e5a00d}
 .media-close-button:focus-visible{outline:2px solid #e5a00d}
 dialog::backdrop{background:rgba(0,0,0,.72)}
+#transferMonitor{background:#242a32;color:#eee;border:1px solid #626c79;border-radius:12px;padding:20px;width:min(720px,calc(100vw - 48px));max-height:85vh;overflow:auto;box-sizing:border-box;font:inherit;color-scheme:dark}
+#transferMonitor h2{margin-top:0}
+#transferMonitor label{color:#bbc4cf}
+#transferMonitor select{box-sizing:border-box;margin:6px 0 12px}
+#transferMonitor progress{accent-color:#e5a00d;display:block;height:14px;border:0;border-radius:6px;overflow:hidden;background:#171b21}
+#transferMonitor progress::-webkit-progress-bar{background:#171b21;border-radius:6px}
+#transferMonitor progress::-webkit-progress-value{background:#e5a00d;border-radius:6px}
+#transferMonitor progress::-moz-progress-bar{background:#e5a00d;border-radius:6px}
+#transferMonitor #transferState{color:#e5a00d;font-weight:600}
+#transferMonitor #transferFileText,#transferMonitor #transferTotalText,#transferMonitor #transferRate{color:#bbc4cf;font-variant-numeric:tabular-nums}
+#transferMonitor #transferDetails{background:#171b21;color:#eee;padding:12px;border:1px solid #48515b;border-radius:8px}
+#transferMonitor details{margin:14px 0}
+
 </style></head><body><h1>PlexBridge <small>0.2.0-dev</small></h1><div id="operationStatus" role="status" aria-live="polite"></div><p>Compare, copy and reconcile movie libraries without deleting source media.</p><section><h2>1 · Plex account</h2><p>Sign in using your Plex account. Only servers you own can be used.</p>
 <button id="signIn" onclick="signIn()">Sign in with Plex</button>
 <span id="loginStatus" role="status" aria-live="polite"></span><span id="sessionControls" hidden><button id="signOut" onclick="signOut()">Sign out</button><label>Idle timeout (minutes) <input id="idleMinutes" type="number" min="1" max="1440" value="60" style="width:85px"></label><button onclick="saveSessionSettings()">Apply</button></span>
@@ -227,7 +240,7 @@ dialog::backdrop{background:rgba(0,0,0,.72)}
  </div>
 </div></div><p id="mediaMessage" role="status" aria-live="polite"></p><label>Playback <select id="mediaMode" onchange="loadMediaMode()"><option value="auto">Auto (try all compatible modes)</option><option value="direct">Direct play</option><option value="remux">FFmpeg remux (no quality loss)</option><option value="transcode">Plex transcode (720p)</option><option value="ffmpeg">FFmpeg transcode (720p)</option></select></label><small>Seeking streamed previews may take longer to resume.</small><dl id="mediaInfo"></dl><button type="button" onclick="document.getElementById('mediaModal').close()">Close preview</button></dialog>
 <button type="button" id="transferMonitorButton" hidden onclick="showTransferMonitor()">Transfer activity / history</button>
-<dialog id="transferMonitor" aria-labelledby="transferMonitorTitle" style="width:min(720px,92vw);max-height:90vh;overflow:auto">
+<dialog id="transferMonitor" aria-labelledby="transferMonitorTitle">
 <div class="media-modal-heading"><h2 id="transferMonitorTitle">Transfer progress</h2><button type="button" class="media-close-button" aria-label="Minimize transfer monitor" onclick="$('transferMonitor').close()">×</button></div>
 <label for="transferHistorySelect">Transfer history (current session)</label><select id="transferHistorySelect" style="width:100%"></select>
 <p id="transferState" role="status" aria-live="polite"></p><p id="transferCurrent" style="overflow-wrap:anywhere"></p>

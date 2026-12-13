@@ -66,6 +66,9 @@ button:not(:disabled):active{filter:brightness(1.15)}
 @media(hover:hover) and (pointer:fine){.swap-direction:not(:disabled):hover{background:#343c47;color:#ffc44d;border-color:#e5a00d;filter:brightness(1.3)}}
 @media(max-width:800px){.compare-top{grid-template-columns:minmax(0,1fr) auto;gap:8px}.compare-top .media-tabs{grid-column:1;grid-row:1}.compare-top #refreshLibraries{grid-column:2;grid-row:1}.swap-direction{grid-column:1/-1;grid-row:2;justify-self:center}}
 @media(max-width:480px){.compare-top{grid-template-columns:1fr}.compare-top #refreshLibraries{grid-column:1;grid-row:2;justify-self:end}.swap-direction{grid-row:3}}
+.swap-direction[hidden]{visibility:hidden;pointer-events:none}
+.media-tabs .media-icon{width:19px;height:19px;vertical-align:-4px;margin-right:4px}
+@media(max-width:800px){.swap-direction[hidden]{display:none}}
 </style><style>
 html.busy, html.busy * {
     cursor: wait !important;
@@ -120,12 +123,12 @@ dialog::backdrop{background:rgba(0,0,0,.72)}
 </section><section><h2>2 · Compare libraries</h2>
 <div class="compare-top">
  <div class="media-tabs" role="group" aria-label="Media type">
-  <button type="button" data-media="movie" aria-pressed="true" onclick="selectMedia('movie')"><span aria-hidden="true">▣</span> Movies</button>
+  <button type="button" data-media="movie" aria-pressed="true" onclick="selectMedia('movie')"><svg class="media-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M7 3v18M17 3v18M3 8h4m-4 8h4M17 8h4m-4 8h4M10 9l4 3-4 3z"/></svg> Movies</button>
   <button type="button" data-media="artist" aria-pressed="false" onclick="selectMedia('artist')"><span aria-hidden="true">♫</span> Music</button>
-  <button type="button" data-media="photo" aria-pressed="false" onclick="selectMedia('photo')"><span aria-hidden="true">▧</span> Photos</button>
+  <button type="button" data-media="photo" aria-pressed="false" onclick="selectMedia('photo')"><svg class="media-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m3 17 5-5 4 4 4-6 5 7"/></svg> Photos</button>
  </div>
  <select id="mediaType" hidden aria-label="Media type"><option value="movie">Movies</option><option value="artist">Music</option><option value="photo">Photos</option></select>
- <button id="swapDirection" class="swap-direction" type="button" onclick="swap()" title="Swap direction" aria-label="Swap source and destination servers and libraries"><svg viewBox="0 0 112 34" width="112" height="34" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 27 C29 1 83 1 104 27 M8 17 V27 H19 M93 27 H104 V17"/></svg><span>Swap</span></button>
+ <button id="swapDirection" class="swap-direction" hidden type="button" onclick="swap()" title="Swap direction" aria-label="Swap source and destination servers and libraries"><svg viewBox="0 0 112 34" width="112" height="34" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 27 C29 1 83 1 104 27 M8 17 V27 H19 M93 27 H104 V17"/></svg><span>Swap</span></button>
  <button id="refreshLibraries" class="secondary-action" type="button" onclick="reloadLibraries()" title="Refresh Plex servers and libraries without signing in again">↻ Refresh servers</button>
 </div>
 <div class="server-panels">
@@ -234,6 +237,7 @@ function invalidate(){
  data=null;job=null;page=1;chosen.clear();filePicks.clear();$('execute').disabled=true;$('storagePanel').hidden=true;draw();
 }
 function refreshServers(){
+ $('swapDirection').hidden=resources.length<2;
  $('sourceHeading').textContent=resources.find(r=>r.id===resourceSelections.a)?.name||'Source';
  $('destinationHeading').textContent=resources.find(r=>r.id===resourceSelections.b)?.name||'Destination';
  for(const option of $('filter').options){

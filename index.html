@@ -1,4 +1,23 @@
-<!doctype html><html><head><meta charset="UTF-8"><meta name=viewport content="width=device-width,initial-scale=1"><title>PlexBridge</title><style>body{font:15px system-ui;background:#171b21;color:#eee;max-width:1200px;margin:auto;padding:24px}h1{color:#e5a00d}section{background:#242a32;padding:18px;margin:16px 0;border-radius:10px}input,select,button{font:inherit;padding:9px;margin:4px;background:#343c47;color:white;border:1px solid #626c79;border-radius:5px}button{cursor:pointer;background:#9d6900}table{width:100%;border-collapse:collapse}td,th{text-align:left;border-bottom:1px solid #48515b;padding:10px}pre{white-space:pre-wrap;overflow-wrap:anywhere}label{display:inline-block}small{color:#bbc4cf}</style><style>
+<!doctype html><html><head><meta charset="UTF-8"><meta name=viewport content="width=device-width,initial-scale=1"><title>PlexBridge</title><style>body{font:15px system-ui;background:#171b21;color:#eee;max-width:1200px;margin:auto;padding:24px}h1{color:#e5a00d}section{background:#242a32;padding:18px;margin:16px 0;border-radius:10px}input,select,button{font:inherit;padding:9px;margin:4px;background:#343c47;color:white;border:1px solid #626c79;border-radius:5px}button{cursor:pointer;background:#9d6900}table{width:100%;border-collapse:collapse}td,th{text-align:left;border-bottom:1px solid #48515b;padding:10px}pre{white-space:pre-wrap;overflow-wrap:anywhere}label{display:inline-block}small{color:#bbc4cf}
+.compare-top,.compare-actions,.compare-action-buttons,.compare-filters,.media-tabs{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.compare-top,.compare-actions{justify-content:space-between}
+.compare-top{margin-bottom:16px}
+.media-tabs button,.secondary-action{background:#343c47}
+.media-tabs button[aria-pressed="true"]{background:#9d6900;border-color:#e5a00d}
+.media-tabs button span{margin-right:4px}
+.compare-top button,.compare-actions button,.compare-filters button,.compare-filters input,.compare-filters select{margin:0}
+.server-panels{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.server-panel{background:#303842;border:1px solid #48515b;border-radius:8px;padding:16px;min-width:0}
+.server-panel h3{margin:0 0 12px;font-size:16px}
+.server-panel label{display:block;color:#bbc4cf;font-size:13px;margin:10px 0 5px}
+.server-panel select{display:block;box-sizing:border-box;width:100%;min-width:0;margin:0}
+.compare-actions{padding:16px 0;border-bottom:1px solid #48515b}
+.compare-actions label{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+.compare-filters{margin:16px 0}
+.compare-filters #search{flex:1;min-width:180px}
+#mediaType[hidden]{display:none}
+@media(max-width:620px){.server-panels{grid-template-columns:1fr}.compare-actions{align-items:flex-start;gap:12px}.compare-action-buttons{width:100%;justify-content:flex-end}.compare-filters #search{min-width:0;flex-basis:100%}}
+</style><style>
 html.busy, html.busy * {
     cursor: wait !important;
 }
@@ -49,7 +68,22 @@ dialog::backdrop{background:rgba(0,0,0,.72)}
 <a id="loginLink" hidden target="_blank" rel="noopener noreferrer" style="color:#e5a00d">Open Plex sign-in manually</a>
 <p><button id="cancelLogin" type="button" onclick="cancelSignIn()">Cancel sign-in</button></p>
 </dialog>
-</section><section><h2>2 · Compare libraries</h2><label>Media type <select id="mediaType" onchange="changeMediaType()"><option value="movie">Movies</option><option value="artist">Music</option><option value="photo">Photos</option></select></label><label>Source <select id="a" onchange="chooseServer('a')"></select><select id="al" onchange="invalidate()"></select></label><label>Destination <select id="b" onchange="chooseServer('b')"></select><select id="bl" onchange="invalidate()"></select></label><button id="refreshLibraries" type="button" onclick="reloadLibraries()" title="Refresh Plex servers and libraries without signing in again">↻ Refresh servers</button><button onclick="swap()">Swap direction</button><label><input type=checkbox id="exact">Exact checksums (requires mounted storage)</label><button id="compareButton" onclick="compare()">Compare</button><br><select id="filter" onchange="resetPage()"><option>Differences</option><option>All</option><option value="Source only">Source only</option><option value="Destination only">Destination only</option><option>Different files</option><option>Multiple versions or files</option><option>Potential missing versions</option><option>Subtitle differences</option><option>Metadata differs</option><option>Identical</option><option>Probable match</option><option>Ambiguous</option><option>Unavailable file</option></select><input id="search" placeholder="Search titles or filenames" oninput="resetPage()"><button onclick="selectVisible()">Select page</button><button onclick="chosen.clear();filePicks.clear();draw()">Clear selection</button><div class="results-toolbar"><span id="counts" role="status" aria-live="polite">No comparison yet</span><label>Rows per page <select id="pageSize" onchange="resetPage()"><option>10</option><option selected>20</option><option>50</option><option>100</option><option value="all">ALL</option></select></label></div>
+</section><section><h2>2 · Compare libraries</h2>
+<div class="compare-top">
+ <div class="media-tabs" role="group" aria-label="Media type">
+  <button type="button" data-media="movie" aria-pressed="true" onclick="selectMedia('movie')"><span aria-hidden="true">▣</span> Movies</button>
+  <button type="button" data-media="artist" aria-pressed="false" onclick="selectMedia('artist')"><span aria-hidden="true">♫</span> Music</button>
+  <button type="button" data-media="photo" aria-pressed="false" onclick="selectMedia('photo')"><span aria-hidden="true">▧</span> Photos</button>
+ </div>
+ <select id="mediaType" hidden aria-label="Media type"><option value="movie">Movies</option><option value="artist">Music</option><option value="photo">Photos</option></select>
+ <button id="refreshLibraries" class="secondary-action" type="button" onclick="reloadLibraries()" title="Refresh Plex servers and libraries without signing in again">↻ Refresh servers</button>
+</div>
+<div class="server-panels">
+ <div class="server-panel"><h3>Source</h3><label for="a">Plex server</label><select id="a" onchange="chooseServer('a')"><option value="">Select server</option></select><label for="al">Library</label><select id="al" onchange="invalidate()"><option value="">Select library</option></select></div>
+ <div class="server-panel"><h3>Destination</h3><label for="b">Plex server</label><select id="b" onchange="chooseServer('b')"><option value="">Select server</option></select><label for="bl">Library</label><select id="bl" onchange="invalidate()"><option value="">Select library</option></select></div>
+</div>
+<div class="compare-actions"><label><input type="checkbox" id="exact">Exact checksums <small>(requires mounted storage)</small></label><div class="compare-action-buttons"><button class="secondary-action" type="button" onclick="swap()">⇄ Swap direction</button><button id="compareButton" onclick="compare()">Compare</button></div></div>
+<div class="compare-filters"><select id="filter" onchange="resetPage()"><option>Differences</option><option>All</option><option value="Source only">Source only</option><option value="Destination only">Destination only</option><option>Different files</option><option>Multiple versions or files</option><option>Potential missing versions</option><option>Subtitle differences</option><option>Metadata differs</option><option>Identical</option><option>Probable match</option><option>Ambiguous</option><option>Unavailable file</option></select><input id="search" placeholder="Search titles or filenames" oninput="resetPage()"><button onclick="selectVisible()">Select page</button><button onclick="chosen.clear();filePicks.clear();draw()">Clear selection</button></div><div class="results-toolbar"><span id="counts" role="status" aria-live="polite">No comparison yet</span><label>Rows per page <select id="pageSize" onchange="resetPage()"><option>10</option><option selected>20</option><option>50</option><option>100</option><option value="all">ALL</option></select></label></div>
 <div class="results-scroll" id="resultsScroll" tabindex="0" aria-label="Scrollable movie comparison"><table><thead><tr><th scope="col"><button onclick="sortBy('selected')" aria-label="Sort by selection">Selected <span id="sort_selected"></span></button></th><th scope="col"><button onclick="sortBy('title')"><span id="titleHeading">Movie</span> <span id="sort_title"></span></button></th><th scope="col"><button onclick="sortBy('a')"><span id="sourceHeading">Source</span> <span id="sort_a"></span></button></th><th scope="col"><button onclick="sortBy('b')"><span id="destinationHeading">Destination</span> <span id="sort_b"></span></button></th><th scope="col"><button onclick="sortBy('status')">Status <span id="sort_status"></span></button></th></tr></thead><tbody id="rows"></tbody></table></div>
 <nav id="pagination" class="pagination" aria-label="Comparison pages"></nav><button onclick="preview()">Preview file transfer</button><div id="storagePanel" hidden><h3>Media storage required</h3><p>Choose a matching mounted folder for each selected library. Compare again after configuring storage.</p><div id="storageFields"></div><button onclick="configureStorage()">Confirm storage folders</button><button onclick="$('storagePanel').hidden=true">Cancel</button></div><button onclick="syncCollections()">Merge selected collection memberships</button></section><dialog id="mediaModal" aria-labelledby="mediaTitle" style="background:#242a32;color:#eee;border:1px solid #626c79;border-radius:12px;padding:20px;width:min(900px,90vw);max-height:90vh;overflow:auto">
 <div class="media-modal-heading"><h2 id="mediaTitle">Media preview</h2><button type="button" class="media-close-button" title="Close preview" aria-label="Close preview" onclick="document.getElementById('mediaModal').close()">×</button></div><img id="photoPlayer" alt="Photo preview" hidden style="max-width:100%;max-height:65vh;object-fit:contain"><audio id="audioPlayer" controls preload="metadata" hidden style="width:100%"></audio><video id="mediaPlayer" controls playsinline preload="metadata" style="width:100%;max-height:52vh;background:black"></video>
@@ -218,6 +252,7 @@ function chooseServer(k){task(async()=>{
  if(version!==selectionVersion[k])return;
  servers[k]=s;libs(k);
 })}
+function selectMedia(type){if($('mediaType').value===type)return;$('mediaType').value=type;for(const button of document.querySelectorAll('[data-media]'))button.setAttribute('aria-pressed',String(button.dataset.media===type));changeMediaType();}
 function changeMediaType(){libs('a');libs('b');const type=$('mediaType').value;$('titleHeading').textContent=type==='artist'?'Artist / Track':type==='photo'?'Photo':'Movie';$('exact').checked=type==='photo'||$('exact').checked;$('exact').disabled=type==='photo';invalidate();}
 function libs(k){
  const el=$(k+'l');el.replaceChildren();

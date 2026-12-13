@@ -6,7 +6,7 @@ Single-user browser app for comparing two Plex movie libraries and copying media
 
 - Python 3.11+ with pip and venv.
 - Python packages in `requirements.txt` (install inside the virtual environment).
-- **FFmpeg and FFprobe**: install both as operating-system dependencies for planned local preview transcoding and detailed media inspection. Use a build with H.264 (`libx264`), AAC and MP3 (`libmp3lame`) encoding support. These are external executables, not pip packages.
+- **FFmpeg and FFprobe**: install both as operating-system dependencies for local preview transcoding and planned detailed media inspection. Use a build with H.264 (`libx264`), AAC and MP3 (`libmp3lame`) encoding support. These are external executables, not pip packages.
 
 ### Ubuntu / Debian (including ai-dev)
 
@@ -39,7 +39,7 @@ ffmpeg -encoders
 
 Both executables must be available on the PATH of the account running PlexBridge (on the application host, not necessarily the Plex server or browser device). Verify that the encoder list contains `libx264`, `aac` and `libmp3lame`. For a container deployment, install FFmpeg inside the application container.
 
-**Development status:** FFmpeg is a deployment prerequisite for the planned local transcoding fallback. The existing direct-play and Plex-server transcoding paths do not currently invoke it. Installing FFmpeg does not by itself enable the fallback or resolve MKV preview failures. The local integration remains pending.
+**Development status:** Local FFmpeg remuxing and transcoding are implemented on the development branch; live playback testing is pending. Auto preview tries direct playback, H.264/AAC remux (video only), Plex transcoding, and local FFmpeg transcoding. Local previews stream authenticated original media from Plex, produce fragmented MP4 (H.264/AAC) or MP3, and do not modify original files. At most two local preview processes are permitted per application process. Streaming previews may not support seeking; pipe-based input may not work for every container. FFprobe-based metadata inspection remains pending. If FFmpeg is absent, local preview modes are unavailable. Check the application terminal for preview startup and HTTP diagnostics.
 
 ## Install (Linux/macOS)
 

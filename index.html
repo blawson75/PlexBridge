@@ -45,7 +45,7 @@ dialog::backdrop{background:rgba(0,0,0,.72)}
 <div class="results-scroll" id="resultsScroll" tabindex="0" aria-label="Scrollable movie comparison"><table><thead><tr><th scope="col"><button onclick="sortBy('selected')" aria-label="Sort by selection">Selected <span id="sort_selected"></span></button></th><th scope="col"><button onclick="sortBy('title')">Movie <span id="sort_title"></span></button></th><th scope="col"><button onclick="sortBy('a')"><span id="sourceHeading">Source</span> <span id="sort_a"></span></button></th><th scope="col"><button onclick="sortBy('b')"><span id="destinationHeading">Destination</span> <span id="sort_b"></span></button></th><th scope="col"><button onclick="sortBy('status')">Status <span id="sort_status"></span></button></th></tr></thead><tbody id="rows"></tbody></table></div>
 <nav id="pagination" class="pagination" aria-label="Comparison pages"></nav><button onclick="preview()">Preview file transfer</button><div id="storagePanel" hidden><h3>Media storage required</h3><p>Choose a matching mounted folder for each selected library. Compare again after configuring storage.</p><div id="storageFields"></div><button onclick="configureStorage()">Confirm storage folders</button><button onclick="$('storagePanel').hidden=true">Cancel</button></div><button onclick="syncCollections()">Merge selected collection memberships</button></section><dialog id="mediaModal" aria-labelledby="mediaTitle" style="background:#242a32;color:#eee;border:1px solid #626c79;border-radius:12px;padding:20px;width:min(900px,90vw);max-height:90vh;overflow:auto">
 <h2 id="mediaTitle">Media preview</h2><video id="mediaPlayer" controls playsinline preload="metadata" style="width:100%;max-height:52vh;background:black"></video>
-<p id="mediaMessage" role="status" aria-live="polite"></p><dl id="mediaInfo"></dl><button type="button" onclick="document.getElementById('mediaModal').close()">Close preview</button></dialog>
+<p id="mediaMessage" role="status" aria-live="polite"></p><label>Playback <select id="mediaMode" onchange="loadMediaMode()"><option value="auto">Auto (try direct, then transcode)</option><option value="direct">Direct play</option><option value="transcode">Transcode (720p)</option></select></label><small>Transcoded previews may take longer to start and may not support seeking.</small><dl id="mediaInfo"></dl><button type="button" onclick="document.getElementById('mediaModal').close()">Close preview</button></dialog>
 <section><h2>3 · Transfer preview / activity</h2><pre id="log"></pre><button id="execute" disabled onclick="run()">Approve and copy</button></section><script>
 const csrf={{csrf|tojson}}, $=id=>document.getElementById(id);let servers={},data=null,chosen=new Set(),visible=[],job=null;async function api(path,body){let r=await fetch(path,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-CSRF':csrf},body:JSON.stringify(body)});let x=await r.json();if(!r.ok)throw Error(x.error||r.status);return x}function report(x){$('log').textContent=typeof x==='string'?x:JSON.stringify(x,null,2)}let busyCount=0;
 async function task(fn){
@@ -300,6 +300,16 @@ function draw(){
  pageButton('Next',page+1,page===pages);pageButton('Last',pages,page===pages);
  const info=document.createElement('span');info.textContent='Page '+page+' of '+pages;nav.append(info);
 }
+let mediaBase=null, mediaTranscoded=false;
+function loadMediaMode(){
+ if(!mediaBase)return;
+ const player=$('mediaPlayer'),mode=$('mediaMode').value;
+ mediaTranscoded=mode==='transcode';
+ player.pause();
+ $('mediaMessage').textContent=mediaTranscoded?'Requesting 720p transcode from Plex...':'Loading direct video from Plex...';
+ player.src=mediaBase+(mediaTranscoded?'?mode=transcode':'');
+ player.load();
+}
 function openMedia(row,side,fileIndex){
  if(!data)return;
  const movie=data.rows[row][side], f=movie.files[fileIndex], modal=$('mediaModal'), player=$('mediaPlayer');
@@ -310,12 +320,20 @@ function openMedia(row,side,fileIndex){
  for(const [key,value] of [['Server',serverName(side)],['Plex title',movieTitle({a:movie})],['Filename',f.filename],['Original location',f.plex_path],['Resolution',f.resolution],['Video codec',f.codec],['Audio codec',f.audio],['Size',f.size==null?'Unknown':(f.size/1e9).toFixed(2)+' GB'],['Duration',duration]]){
   const dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=key;dd.textContent=value||'Unknown';dd.style.overflowWrap='anywhere';$('mediaInfo').append(dt,dd);
  }
- player.src='/media-preview/'+encodeURIComponent(data.id)+'/'+row+'/'+side+'/'+fileIndex;
- modal.showModal();
+ mediaBase='/media-preview/'+encodeURIComponent(data.id)+'/'+row+'/'+side+'/'+fileIndex;
+ $('mediaMode').value='auto';modal.showModal();loadMediaMode();
 }
-$('mediaPlayer').addEventListener('loadedmetadata',()=>{$('mediaMessage').textContent='Ready to preview.';});
-$('mediaPlayer').addEventListener('error',()=>{if($('mediaModal').open)$('mediaMessage').textContent='Direct playback unavailable. This file format or codec may require transcoding, or Plex may not allow streaming this file.';});
-$('mediaModal').addEventListener('close',()=>{const player=$('mediaPlayer');player.pause();player.removeAttribute('src');player.load();});
+$('mediaPlayer').addEventListener('loadedmetadata',()=>{$('mediaMessage').textContent=mediaTranscoded?'Transcoded preview ready. Press play.':'Direct preview ready. Press play.';});
+$('mediaPlayer').addEventListener('error',()=>{
+ if(!$('mediaModal').open||!mediaBase)return;
+ if($('mediaMode').value==='auto'&&!mediaTranscoded){
+  mediaTranscoded=true;
+  $('mediaMessage').textContent='Direct playback failed. Trying Plex transcoding...';
+  $('mediaPlayer').src=mediaBase+'?mode=transcode';
+  $('mediaPlayer').load();
+ }else $('mediaMessage').textContent=mediaTranscoded?'Transcoded playback unavailable. Check Plex transcoder permissions, capacity and server logs.':'Direct playback unavailable. Try Transcode (720p).';
+});
+$('mediaModal').addEventListener('close',()=>{const player=$('mediaPlayer');mediaBase=null;player.pause();player.removeAttribute('src');player.load();});
 function selectVisible(){visible.forEach(i=>chosen.add(i));draw();}
 function preview(){task(async()=>{if(!data||!chosen.size)throw Error('Select movies first');if(!storageReady()){await requestStorage();return;}$('execute').disabled=true;report('Checking destination files…');job=await api('/preview',{id:data.id,indices:[...chosen]});report(job);$('execute').disabled=false})}function run(){task(async()=>{if(!confirm('Copy the files listed in this preview? No overwrites.'))return;$('execute').disabled=true;await api('/run',{id:job.id});let timer=setInterval(async()=>{try{let j=await api('/job/'+job.id);report(j);if(j.state!=='running')clearInterval(timer)}catch(e){clearInterval(timer);report(e.message)}},1000)})}function syncCollections(){task(async()=>{if(!data||!chosen.size)throw Error('Select movies first');if(!confirm('Merge collection memberships for selected movies on destination?'))return;report(await api('/collections',{id:data.id,indices:[...chosen]}))})}
 </script></body></html>

@@ -2,6 +2,45 @@
 
 Single-user browser app for comparing two Plex movie libraries and copying media without overwrites. Python 3.11+; Flask and PlexAPI. No LLM required.
 
+## System dependencies
+
+- Python 3.11+ with pip and venv.
+- Python packages in `requirements.txt` (install inside the virtual environment).
+- **FFmpeg and FFprobe**: install both as operating-system dependencies for planned local preview transcoding and detailed media inspection. Use a build with H.264 (`libx264`), AAC and MP3 (`libmp3lame`) encoding support. These are external executables, not pip packages.
+
+### Ubuntu / Debian (including ai-dev)
+
+```bash
+sudo apt update
+sudo apt install -y python3 python3-venv python3-pip ffmpeg
+```
+
+### macOS (Homebrew)
+
+```bash
+brew install ffmpeg
+```
+
+### Windows (WinGet)
+
+```powershell
+winget install --id Gyan.FFmpeg --exact
+```
+
+Open a new terminal after installation if PATH has changed.
+
+### Verify media dependencies
+
+```bash
+ffmpeg -version
+ffprobe -version
+ffmpeg -encoders
+```
+
+Both executables must be available on the PATH of the account running PlexBridge (on the application host, not necessarily the Plex server or browser device). Verify that the encoder list contains `libx264`, `aac` and `libmp3lame`. For a container deployment, install FFmpeg inside the application container.
+
+**Development status:** FFmpeg is a deployment prerequisite for the planned local transcoding fallback. The existing direct-play and Plex-server transcoding paths do not currently invoke it. Installing FFmpeg does not by itself enable the fallback or resolve MKV preview failures. The local integration remains pending.
+
 ## Install (Linux/macOS)
 
 Extract ZIP. Open a terminal in the extracted plexbridge folder:

@@ -129,7 +129,7 @@ async function signIn(){
     link.hidden=true;cancel.disabled=true;
     message.textContent='Signed in. Loading Plex servers...';
     status.textContent='Signed in as '+result.name;
-    const list=await api('/login/servers',{account:accountId});
+    const list=await loadServerList();
     resources=list;refreshServers();$('sessionControls').hidden=false;
     status.textContent+=' — '+list.length+' server(s) available.';
     return;
@@ -163,12 +163,21 @@ function refreshServers(){
   $(k).value=resourceSelections[k];
  }
 }
+async function withLoadingMessage(el,messages,fn){
+ let i=0;const previous=el.textContent;
+ el.textContent=messages[0];
+ const timer=setInterval(()=>{el.textContent=messages[++i%messages.length];},3500);
+ try{return await fn();}finally{clearInterval(timer);el.textContent=previous;}
+}
+function loadServerList(){
+ return withLoadingMessage($('loginStatus'),['Finding your Plex servers…','Knocking on the servers’ doors…','Waking up the NAS hamsters…','Apparently, electrons have a speed limit…'],()=>api('/login/servers',{account:accountId}));
+}
 function chooseServer(k){task(async()=>{
  const resource=$(k).value,version=++selectionVersion[k];
  resourceSelections[k]=resource;refreshServers();invalidate();
  $(k+'l').replaceChildren();delete servers[k];
  if(!resource)return;
- const s=await api('/login/register',{resource});
+ const s=await withLoadingMessage($('counts'),['Loading '+serverName(k)+' libraries…','Asking Plex where you hid all your media…','Gathering your libraries…'],()=>api('/login/register',{resource}));
  if(version!==selectionVersion[k])return;
  servers[k]=s;libs(k);
 })}
@@ -418,7 +427,7 @@ async function restoreSession(){
   if(!state.signed)return;
   accountId=state.account.account;
   $('sessionControls').hidden=false;$('idleMinutes').value=state.timeout;
-  const list=await api('/login/servers',{account:accountId});
+  const list=await loadServerList();
   resources=list;refreshServers();
   $('loginStatus').textContent='Signed in as '+state.account.name+' — '+list.length+' server(s) available.';
  }catch(e){$('loginStatus').textContent=e.message;}

@@ -5,6 +5,29 @@ import re
 import secrets
 import stat
 
+def storage_error(exc, stage='connect', side='b'):
+    """Return safe actionable diagnostics; never expose raw exception text or credentials."""
+    status=getattr(exc,'status',None)
+    try: status=int(status)
+    except (TypeError,ValueError): status=None
+    name=type(exc).__name__.lower()
+    if status in (0xC000006D,0xC000006A,0xC0000064,0xC0000072,0xC0000234,0xC0000071) or any(x in name for x in ('logonfailure','wrongpassword','accountdisabled','accountlocked','passwordexpired','noauth')):
+        return 'Storage sign-in rejected. Check the NAS/computer username, password and account status; Plex credentials may be different.'
+    if isinstance(exc,PermissionError) or status in (0xC0000022,0xC0000061,0xC00000A2,0xC0000043,0xC0000121) or 'accessdenied' in name or 'privilegenotheld' in name:
+        if stage=='rename': need='permission to rename its own temporary files (including delete rights on those files and create rights in the parent folder)'
+        elif stage=='delete': need='permission to delete its own temporary files'
+        elif stage=='mkdir': need='permission to create subfolders'
+        elif stage=='write': need='permission to create and write files'
+        else: need='permission to connect to the share, list folders and read files'
+        extra=' The destination account also needs create, write, rename and temporary-file delete permissions.' if side=='b' else ' Source access only needs read and list permissions.'
+        return 'Storage access denied: grant the storage account or its authorized group '+need+'. Check both share permissions and filesystem permissions, including inherited permissions on subfolders.'+extra+' Do not grant Everyone write access.'
+    if isinstance(exc,FileNotFoundError) or status in (0xC0000034,0xC000003A,0xC00000CC) or 'badnetworkname' in name:
+        return 'Shared folder or file not found. Check the share name, folder within the share and the selected Plex library.'
+    if isinstance(exc,(TimeoutError,ConnectionError)) or 'timeout' in name:
+        return 'Cannot reach the storage server. Check its network address, SMB service and firewall (TCP 445).'
+    if isinstance(exc,ValueError): return 'Storage verification failed. Check the selected folder and library mapping.'
+    return 'SMB operation failed. Check the server address, credentials, SMB signing support and share configuration. A permission problem could not be confirmed.'
+
 def relative_path(path, prefix):
     path=str(path).replace('\\','/')
     prefix=str(prefix).replace('\\','/').rstrip('/')+'/'
@@ -14,7 +37,7 @@ def relative_path(path, prefix):
         raise ValueError('Invalid SMB media path')
     return parts
 
-def discover_mappings(host, prefix, samples, username, password):
+def discover_mappings(host, prefix, samples, username, password, diagnostics=None, side='b'):
     """Try bounded library-path suffixes; verify every candidate against known files."""
     import smbclient
     import time
@@ -38,17 +61,18 @@ def discover_mappings(host, prefix, samples, username, password):
                 if all(smbclient.stat(ntpath.join(root,*relative_path(f['plex_path'],prefix)),
                                       connection_cache=cache).st_size==f['size'] for f in samples):
                     found.append({'host':host,'share':share,'folder':folder})
-            except Exception:
+            except Exception as exc:
+                if diagnostics is not None: diagnostics.append(storage_error(exc,'read',side))
                 continue
-    except Exception:
-        pass
+    except Exception as exc:
+        if diagnostics is not None: diagnostics.append(storage_error(exc,'connect',side))
     finally:
         try: smbclient.reset_connection_cache(connection_cache=cache)
         except Exception: pass
     return found
 
 class Destination:
-    def __init__(self, host, share, folder, username, password):
+    def __init__(self, host, share, folder, username, password, side='b'):
         import smbclient
         if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9.\-]{0,252}',host): raise ValueError('Enter a destination SMB hostname or IPv4 address')
         parts=[share]+(folder.replace('\\','/').strip('/').split('/') if folder.strip('/\\') else [])
@@ -61,9 +85,9 @@ class Destination:
         try:
             smbclient.register_session(host,username=username or None,password=password or None,connection_cache=self.cache,connection_timeout=15,require_signing=True)
             if not smbclient.path.isdir(self.root,**self.kw): raise ValueError('Destination folder does not exist')
-        except Exception:
+        except Exception as exc:
             self.close()
-            raise ValueError('Could not connect to the SMB destination. Check share, credentials and signing support.') from None
+            raise ValueError(storage_error(exc,'connect',side)) from None
     def close(self):
         try: self.client.reset_connection_cache(connection_cache=self.cache)
         except Exception: pass
@@ -86,15 +110,41 @@ class Destination:
                     return path
         return None
     def verify_write(self):
-        path=self.path(['.plexbridge-probe-'+secrets.token_hex(12)])
+        # Test the same directory and file operations used during publication.
+        folder=self.path(['.plexbridge-probe-'+secrets.token_hex(12)])
+        path=ntpath.join(folder,'probe')
+        renamed=ntpath.join(folder,'renamed')
         created=False
+        current=None
+        stage='mkdir'
         try:
+            self.client.mkdir(folder,**self.kw)
+            created=True
+            stage='write'
             with self.client.open_file(path,mode='xb',**self.kw) as f:
-                created=True
+                current=path
                 f.write(b'plexbridge')
+            stage='read'
             if self.size(path)!=10: raise ValueError('SMB write verification failed')
+            with self.client.open_file(path,mode='rb',**self.kw) as f:
+                if f.read()!=b'plexbridge': raise ValueError('SMB readback failed')
+            stage='rename'
+            self.client.rename(path,renamed,**self.kw)
+            current=renamed
+            stage='delete'
+            self.client.remove(current,**self.kw)
+            current=None
+            self.client.rmdir(folder,**self.kw)
+            created=False
+        except Exception as exc:
+            raise ValueError(storage_error(exc,stage,'b')) from None
         finally:
-            if created:self.client.remove(path,**self.kw)
+            if current:
+                try: self.client.remove(current,**self.kw)
+                except Exception: pass
+            if created:
+                try: self.client.rmdir(folder,**self.kw)
+                except Exception: pass
     def subtitles(self,media_path):
         """Return adjacent SRT files with the movie stem and optional language suffixes."""
         folder=ntpath.dirname(media_path)

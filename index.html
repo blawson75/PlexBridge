@@ -567,55 +567,24 @@ const comparisonMessages=[
  'Negotiating with the metadata…',
  'Checking every nook and cranny of your movie collection…'
 ];
-let comparisonProgress=null,comparisonPollBusy=false,comparisonToken=null,comparisonCancelling=false;
 function paintComparisonStatus(){
  const el=$('counts');el.replaceChildren();
  const spinner=document.createElement('span');spinner.className='discovery-spinner';spinner.setAttribute('aria-hidden','true');spinner.style.verticalAlign='middle';spinner.style.marginRight='8px';
- const p=comparisonProgress;
- el.append(spinner,document.createTextNode(comparisonCancelling?'Cancelling comparison…':p?.phase||'Connecting to Plex servers…'));
- if(p&&!comparisonCancelling){
-  for(const side of ['a','b']){
-   const v=p.libraries?.[side];if(!v)continue;
-   const line=document.createElement('div');
-   line.textContent=serverName(side)+': '+(v.total==null?'Retrieving library…':v.done.toLocaleString()+' / '+v.total.toLocaleString()+' entries read');
-   el.append(line);
-  }
-  if(p.total!=null&&p.total>0){
-   const bar=document.createElement('progress');bar.max=p.total;bar.value=p.done||0;bar.style.width='100%';bar.setAttribute('aria-label',p.phase);
-   const line=document.createElement('div');line.textContent=(p.done||0).toLocaleString()+' / '+p.total.toLocaleString()+' entries processed';el.append(bar,line);
-  }
- }
- const hint=document.createElement('div');hint.style.fontSize='12px';hint.style.opacity='.8';hint.textContent=comparisonStatus||'';el.append(hint);
- const cancel=document.createElement('button');cancel.type='button';cancel.textContent='Cancel comparison';cancel.disabled=comparisonCancelling;cancel.onclick=cancelComparison;el.append(cancel);
+ el.append(spinner,document.createTextNode(comparisonStatus||'Comparing libraries…'));
 }
 function stopComparisonStatus(){
  if(comparisonTimer!==null)clearInterval(comparisonTimer);
- comparisonTimer=null;comparisonStatus=null;comparisonProgress=null;comparisonToken=null;comparisonCancelling=false;
+ comparisonTimer=null;comparisonStatus=null;
 }
-function startComparisonStatus(exact,token){
- stopComparisonStatus();comparisonToken=token;
- let i=0,ticks=0;
+function startComparisonStatus(exact){
+ stopComparisonStatus();
+ let i=0;
  comparisonStatus=exact?'Comparing libraries and verifying file checksums…':comparisonMessages[0];
  paintComparisonStatus();
- comparisonTimer=setInterval(async()=>{
-  if(!comparisonToken||comparisonToken!==token)return;
-  if(++ticks%4===0){i=(i+1)%comparisonMessages.length;comparisonStatus=comparisonMessages[i];}
-  if(!comparisonPollBusy){
-   comparisonPollBusy=true;
-   try{
-    const p=await api('/compare/status/'+token);
-    if(comparisonToken!==token)return;
-    comparisonProgress=p;
-   }catch(e){}finally{comparisonPollBusy=false;}
-  }
-  if(comparisonToken===token)paintComparisonStatus();
- },1000);
-}
-async function cancelComparison(){
- if(!comparisonToken||comparisonCancelling)return;
- const token=comparisonToken;comparisonCancelling=true;paintComparisonStatus();
- try{await api('/compare/cancel',{progress_id:token});}
- catch(e){if(comparisonToken===token){comparisonCancelling=false;report(e.message);paintComparisonStatus();}}
+ comparisonTimer=setInterval(()=>{
+  i=(i+1)%comparisonMessages.length;
+  comparisonStatus=comparisonMessages[i];paintComparisonStatus();
+ },3500);
 }
 function compare(){
  if(comparisonBusy||refreshingLibraries||transferBusy||remoteTransferBusy||resources.length<2)return;
@@ -625,15 +594,12 @@ function compare(){
    if(!servers.a||!servers.b||!$('al').value||!$('bl').value)throw Error('Select two servers and libraries');
    if($('exact').checked&&!storageReady()){await requestStorage();return;}
    const ids=[servers.a.id,servers.b.id],al=$('al').value,bl=$('bl').value,exact=$('exact').checked;
-   const token=Array.from(crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,'0')).join('');
-   invalidate();startComparisonStatus(exact,token);report('Comparing…');
+   invalidate();startComparisonStatus(exact);report('Comparing…');
    try{
-    const result=await api('/compare',{a:ids[0],b:ids[1],al,bl,exact,progress_id:token});
-    if(comparisonCancelling){stopComparisonStatus();$('counts').textContent='Comparison cancelled.';return;}
+    const result=await api('/compare',{a:ids[0],b:ids[1],al,bl,exact});
     if(!comparisonStatus||servers.a?.id!==ids[0]||servers.b?.id!==ids[1]||$('al').value!==al||$('bl').value!==bl)return;
     data=result;chosen.clear();stopComparisonStatus();draw();report(data.rows.length+' comparison rows');
    }catch(e){
-    if(comparisonCancelling||/Comparison cancelled/i.test(e.message)){stopComparisonStatus();$('counts').textContent='Comparison cancelled.';return;}
     if(comparisonStatus){stopComparisonStatus();$('counts').textContent='Comparison failed: '+e.message;}
     throw e;
    }

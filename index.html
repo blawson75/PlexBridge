@@ -49,7 +49,7 @@ dialog::backdrop{background:rgba(0,0,0,.72)}
 <a id="loginLink" hidden target="_blank" rel="noopener noreferrer" style="color:#e5a00d">Open Plex sign-in manually</a>
 <p><button id="cancelLogin" type="button" onclick="cancelSignIn()">Cancel sign-in</button></p>
 </dialog>
-</section><section><h2>2 · Compare libraries</h2><label>Media type <select id="mediaType" onchange="changeMediaType()"><option value="movie">Movies</option><option value="artist">Music</option></select></label><label>Source <select id="a" onchange="chooseServer('a')"></select><select id="al" onchange="invalidate()"></select></label><label>Destination <select id="b" onchange="chooseServer('b')"></select><select id="bl" onchange="invalidate()"></select></label><button onclick="swap()">Swap direction</button><label><input type=checkbox id="exact">Exact checksums (requires mounted storage)</label><button id="compareButton" onclick="compare()">Compare</button><br><select id="filter" onchange="resetPage()"><option>Differences</option><option>All</option><option value="Source only">Source only</option><option value="Destination only">Destination only</option><option>Different files</option><option>Multiple versions or files</option><option>Potential missing versions</option><option>Subtitle differences</option><option>Metadata differs</option><option>Identical</option><option>Probable match</option><option>Ambiguous</option><option>Unavailable file</option></select><input id="search" placeholder="Search titles or filenames" oninput="resetPage()"><button onclick="selectVisible()">Select page</button><button onclick="chosen.clear();draw()">Clear selection</button><div class="results-toolbar"><span id="counts" role="status" aria-live="polite">No comparison yet</span><label>Rows per page <select id="pageSize" onchange="resetPage()"><option>10</option><option selected>20</option><option>50</option><option>100</option><option value="all">ALL</option></select></label></div>
+</section><section><h2>2 · Compare libraries</h2><label>Media type <select id="mediaType" onchange="changeMediaType()"><option value="movie">Movies</option><option value="artist">Music</option></select></label><label>Source <select id="a" onchange="chooseServer('a')"></select><select id="al" onchange="invalidate()"></select></label><label>Destination <select id="b" onchange="chooseServer('b')"></select><select id="bl" onchange="invalidate()"></select></label><button id="refreshLibraries" type="button" onclick="reloadLibraries()" title="Refresh Plex servers and libraries without signing in again">↻ Refresh servers</button><button onclick="swap()">Swap direction</button><label><input type=checkbox id="exact">Exact checksums (requires mounted storage)</label><button id="compareButton" onclick="compare()">Compare</button><br><select id="filter" onchange="resetPage()"><option>Differences</option><option>All</option><option value="Source only">Source only</option><option value="Destination only">Destination only</option><option>Different files</option><option>Multiple versions or files</option><option>Potential missing versions</option><option>Subtitle differences</option><option>Metadata differs</option><option>Identical</option><option>Probable match</option><option>Ambiguous</option><option>Unavailable file</option></select><input id="search" placeholder="Search titles or filenames" oninput="resetPage()"><button onclick="selectVisible()">Select page</button><button onclick="chosen.clear();draw()">Clear selection</button><div class="results-toolbar"><span id="counts" role="status" aria-live="polite">No comparison yet</span><label>Rows per page <select id="pageSize" onchange="resetPage()"><option>10</option><option selected>20</option><option>50</option><option>100</option><option value="all">ALL</option></select></label></div>
 <div class="results-scroll" id="resultsScroll" tabindex="0" aria-label="Scrollable movie comparison"><table><thead><tr><th scope="col"><button onclick="sortBy('selected')" aria-label="Sort by selection">Selected <span id="sort_selected"></span></button></th><th scope="col"><button onclick="sortBy('title')"><span id="titleHeading">Movie</span> <span id="sort_title"></span></button></th><th scope="col"><button onclick="sortBy('a')"><span id="sourceHeading">Source</span> <span id="sort_a"></span></button></th><th scope="col"><button onclick="sortBy('b')"><span id="destinationHeading">Destination</span> <span id="sort_b"></span></button></th><th scope="col"><button onclick="sortBy('status')">Status <span id="sort_status"></span></button></th></tr></thead><tbody id="rows"></tbody></table></div>
 <nav id="pagination" class="pagination" aria-label="Comparison pages"></nav><button onclick="preview()">Preview file transfer</button><div id="storagePanel" hidden><h3>Media storage required</h3><p>Choose a matching mounted folder for each selected library. Compare again after configuring storage.</p><div id="storageFields"></div><button onclick="configureStorage()">Confirm storage folders</button><button onclick="$('storagePanel').hidden=true">Cancel</button></div><button onclick="syncCollections()">Merge selected collection memberships</button></section><dialog id="mediaModal" aria-labelledby="mediaTitle" style="background:#242a32;color:#eee;border:1px solid #626c79;border-radius:12px;padding:20px;width:min(900px,90vw);max-height:90vh;overflow:auto">
 <div class="media-modal-heading"><h2 id="mediaTitle">Media preview</h2><button type="button" class="media-close-button" title="Close preview" aria-label="Close preview" onclick="document.getElementById('mediaModal').close()">×</button></div><audio id="audioPlayer" controls preload="metadata" hidden style="width:100%"></audio><video id="mediaPlayer" controls playsinline preload="metadata" style="width:100%;max-height:52vh;background:black"></video>
@@ -172,6 +172,43 @@ async function withLoadingMessage(el,messages,fn){
 function loadServerList(){
  return withLoadingMessage($('loginStatus'),['Finding your Plex servers…','Knocking on the servers’ doors…','Waking up the NAS hamsters…','Apparently, electrons have a speed limit…'],()=>api('/login/servers',{account:accountId}));
 }
+let refreshingLibraries=false;
+async function reloadLibraries(){
+ if(refreshingLibraries||!accountId){if(!accountId)report('Sign in to Plex first.');return;}
+ refreshingLibraries=true;
+ const button=$('refreshLibraries'), owner=accountId;
+ button.disabled=true;
+ try{
+  const state=await api('/session/status');
+  if(state.running||state.busy||comparisonBusy)throw Error('Wait for the active operation to finish before refreshing.');
+  const saved=['a','b'].map(k=>({k,resource:resourceSelections[k],library:$(k+'l').value,version:selectionVersion[k]}));
+  const list=await loadServerList();
+  if(accountId!==owner)return;
+  resources=list;
+  invalidate();
+  for(const c of saved){
+   if(selectionVersion[c.k]!==c.version||resourceSelections[c.k]!==c.resource)continue;
+   const k=c.k,version=++selectionVersion[k];
+   if(!c.resource||!list.some(r=>r.id===c.resource)){
+    resourceSelections[k]='';delete servers[k];libs(k);continue;
+   }
+   try{
+    const fresh=await withLoadingMessage($('counts'),['Refreshing '+serverName(k)+' libraries…','Checking for new media libraries…','Dusting off the library catalog…'],()=>api('/login/register',{resource:c.resource}));
+    if(accountId!==owner)return;
+    if(version!==selectionVersion[k])continue;
+    servers[k]=fresh;libs(k);
+    if([...$(k+'l').options].some(o=>o.value===c.library))$(k+'l').value=c.library;
+   }catch(e){
+    if(accountId!==owner)return;
+    if(version===selectionVersion[k]){delete servers[k];libs(k);}
+    report('Could not refresh '+serverName(k)+': '+e.message);
+    throw e;
+   }
+  }
+  refreshServers();draw();report('Servers and libraries refreshed. Compare again when ready.');
+ }catch(e){report(e.message);}
+ finally{refreshingLibraries=false;button.disabled=false;}
+}
 function chooseServer(k){task(async()=>{
  const resource=$(k).value,version=++selectionVersion[k];
  resourceSelections[k]=resource;refreshServers();invalidate();
@@ -254,7 +291,7 @@ function startComparisonStatus(exact){
  },3500);
 }
 function compare(){
- if(comparisonBusy)return;
+ if(comparisonBusy||refreshingLibraries)return;
  comparisonBusy=true;$('compareButton').disabled=true;
  task(async()=>{
   try{

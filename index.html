@@ -49,10 +49,10 @@ dialog::backdrop{background:rgba(0,0,0,.72)}
 <a id="loginLink" hidden target="_blank" rel="noopener noreferrer" style="color:#e5a00d">Open Plex sign-in manually</a>
 <p><button id="cancelLogin" type="button" onclick="cancelSignIn()">Cancel sign-in</button></p>
 </dialog>
-</section><section><h2>2 · Compare libraries</h2><label>Source <select id="a" onchange="chooseServer('a')"></select><select id="al" onchange="invalidate()"></select></label><label>Destination <select id="b" onchange="chooseServer('b')"></select><select id="bl" onchange="invalidate()"></select></label><button onclick="swap()">Swap direction</button><label><input type=checkbox id="exact">Exact checksums (requires mounted storage)</label><button id="compareButton" onclick="compare()">Compare</button><br><select id="filter" onchange="resetPage()"><option>Differences</option><option>All</option><option value="Source only">Source only</option><option value="Destination only">Destination only</option><option>Different files</option><option>Multiple versions or files</option><option>Potential missing versions</option><option>Subtitle differences</option><option>Metadata differs</option><option>Identical</option><option>Probable match</option><option>Ambiguous</option><option>Unavailable file</option></select><input id="search" placeholder="Search titles or filenames" oninput="resetPage()"><button onclick="selectVisible()">Select page</button><button onclick="chosen.clear();draw()">Clear selection</button><div class="results-toolbar"><span id="counts" role="status" aria-live="polite">No comparison yet</span><label>Rows per page <select id="pageSize" onchange="resetPage()"><option>10</option><option selected>20</option><option>50</option><option>100</option><option value="all">ALL</option></select></label></div>
-<div class="results-scroll" id="resultsScroll" tabindex="0" aria-label="Scrollable movie comparison"><table><thead><tr><th scope="col"><button onclick="sortBy('selected')" aria-label="Sort by selection">Selected <span id="sort_selected"></span></button></th><th scope="col"><button onclick="sortBy('title')">Movie <span id="sort_title"></span></button></th><th scope="col"><button onclick="sortBy('a')"><span id="sourceHeading">Source</span> <span id="sort_a"></span></button></th><th scope="col"><button onclick="sortBy('b')"><span id="destinationHeading">Destination</span> <span id="sort_b"></span></button></th><th scope="col"><button onclick="sortBy('status')">Status <span id="sort_status"></span></button></th></tr></thead><tbody id="rows"></tbody></table></div>
+</section><section><h2>2 · Compare libraries</h2><label>Media type <select id="mediaType" onchange="changeMediaType()"><option value="movie">Movies</option><option value="artist">Music</option></select></label><label>Source <select id="a" onchange="chooseServer('a')"></select><select id="al" onchange="invalidate()"></select></label><label>Destination <select id="b" onchange="chooseServer('b')"></select><select id="bl" onchange="invalidate()"></select></label><button onclick="swap()">Swap direction</button><label><input type=checkbox id="exact">Exact checksums (requires mounted storage)</label><button id="compareButton" onclick="compare()">Compare</button><br><select id="filter" onchange="resetPage()"><option>Differences</option><option>All</option><option value="Source only">Source only</option><option value="Destination only">Destination only</option><option>Different files</option><option>Multiple versions or files</option><option>Potential missing versions</option><option>Subtitle differences</option><option>Metadata differs</option><option>Identical</option><option>Probable match</option><option>Ambiguous</option><option>Unavailable file</option></select><input id="search" placeholder="Search titles or filenames" oninput="resetPage()"><button onclick="selectVisible()">Select page</button><button onclick="chosen.clear();draw()">Clear selection</button><div class="results-toolbar"><span id="counts" role="status" aria-live="polite">No comparison yet</span><label>Rows per page <select id="pageSize" onchange="resetPage()"><option>10</option><option selected>20</option><option>50</option><option>100</option><option value="all">ALL</option></select></label></div>
+<div class="results-scroll" id="resultsScroll" tabindex="0" aria-label="Scrollable movie comparison"><table><thead><tr><th scope="col"><button onclick="sortBy('selected')" aria-label="Sort by selection">Selected <span id="sort_selected"></span></button></th><th scope="col"><button onclick="sortBy('title')"><span id="titleHeading">Movie</span> <span id="sort_title"></span></button></th><th scope="col"><button onclick="sortBy('a')"><span id="sourceHeading">Source</span> <span id="sort_a"></span></button></th><th scope="col"><button onclick="sortBy('b')"><span id="destinationHeading">Destination</span> <span id="sort_b"></span></button></th><th scope="col"><button onclick="sortBy('status')">Status <span id="sort_status"></span></button></th></tr></thead><tbody id="rows"></tbody></table></div>
 <nav id="pagination" class="pagination" aria-label="Comparison pages"></nav><button onclick="preview()">Preview file transfer</button><div id="storagePanel" hidden><h3>Media storage required</h3><p>Choose a matching mounted folder for each selected library. Compare again after configuring storage.</p><div id="storageFields"></div><button onclick="configureStorage()">Confirm storage folders</button><button onclick="$('storagePanel').hidden=true">Cancel</button></div><button onclick="syncCollections()">Merge selected collection memberships</button></section><dialog id="mediaModal" aria-labelledby="mediaTitle" style="background:#242a32;color:#eee;border:1px solid #626c79;border-radius:12px;padding:20px;width:min(900px,90vw);max-height:90vh;overflow:auto">
-<div class="media-modal-heading"><h2 id="mediaTitle">Media preview</h2><button type="button" class="media-close-button" title="Close preview" aria-label="Close preview" onclick="document.getElementById('mediaModal').close()">×</button></div><video id="mediaPlayer" controls playsinline preload="metadata" style="width:100%;max-height:52vh;background:black"></video>
+<div class="media-modal-heading"><h2 id="mediaTitle">Media preview</h2><button type="button" class="media-close-button" title="Close preview" aria-label="Close preview" onclick="document.getElementById('mediaModal').close()">×</button></div><audio id="audioPlayer" controls preload="metadata" hidden style="width:100%"></audio><video id="mediaPlayer" controls playsinline preload="metadata" style="width:100%;max-height:52vh;background:black"></video>
 <p id="mediaMessage" role="status" aria-live="polite"></p><label>Playback <select id="mediaMode" onchange="loadMediaMode()"><option value="auto">Auto (try direct, then transcode)</option><option value="direct">Direct play</option><option value="transcode">Transcode (720p)</option></select></label><small>Transcoded previews may take longer to start and may not support seeking.</small><dl id="mediaInfo"></dl><button type="button" onclick="document.getElementById('mediaModal').close()">Close preview</button></dialog>
 <section><h2>3 · Transfer preview / activity</h2><pre id="log"></pre><button id="execute" disabled onclick="run()">Approve and copy</button></section><script>
 const csrf={{csrf|tojson}}, $=id=>document.getElementById(id);let servers={},data=null,chosen=new Set(),visible=[],job=null;async function api(path,body){let r=await fetch(path,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-CSRF':csrf},body:JSON.stringify(body)});let x=await r.json();if(r.status===401&&accountId){resetSession('Plex session expired. Please sign in again.');}if(!r.ok)throw Error(x.error||r.status);return x}function report(x){$('log').textContent=typeof x==='string'?x:JSON.stringify(x,null,2)}let busyCount=0;
@@ -181,9 +181,10 @@ function chooseServer(k){task(async()=>{
  if(version!==selectionVersion[k])return;
  servers[k]=s;libs(k);
 })}
+function changeMediaType(){libs('a');libs('b');$('titleHeading').textContent=$('mediaType').value==='artist'?'Artist / Track':'Movie';invalidate();}
 function libs(k){
  const el=$(k+'l');el.replaceChildren();
- (servers[k]?.libraries||[]).forEach(n=>opt(el,n,n));
+ (servers[k]?.libraries||[]).filter(n=>(servers[k]?.library_types?.[n]||'movie')===$('mediaType').value).forEach(n=>opt(el,n,n));
 }
 function swap(){
  selectionVersion.a++;selectionVersion.b++;
@@ -274,7 +275,7 @@ function compare(){
   }
  });
 }
-function describe(m){return m?m.files.map(f=>`${f.resolution||'?'} · ${f.size==null?'unavailable':(f.size/1e9).toFixed(2)+' GB'}`).join('; '):'Missing'}let page=1, sortColumn='title', sortDirection=1;
+function describe(m){return m?m.files.map(f=>f.resolution==null&&f.audio?[f.audio.toUpperCase(),f.bitrate?f.bitrate+' kbps':null,f.sample_rate?f.sample_rate/1000+' kHz':null,f.bit_depth?f.bit_depth+'-bit':null,f.size==null?'unavailable':(f.size/1e6).toFixed(1)+' MB'].filter(Boolean).join(' · '):`${f.resolution||'?'} · ${f.size==null?'unavailable':(f.size/1e9).toFixed(2)+' GB'}`).join('; '):'Missing'}let page=1, sortColumn='title', sortDirection=1;
 const collator=new Intl.Collator(undefined,{numeric:true,sensitivity:'base'});
 function serverName(k){return resources.find(r=>r.id===resourceSelections[k])?.name||(k==='a'?'Source':'Destination');}
 function resolutionKey(f){
@@ -283,6 +284,7 @@ function resolutionKey(f){
 }
 function versionHint(f,other){
  if(!other)return 'Movie missing on other server';
+ if(!f.resolution&&f.audio){if(f.size==null)return 'Version not verified';return other.files.some(g=>g.size===f.size&&g.audio===f.audio&&g.bitrate===f.bitrate&&g.sample_rate===f.sample_rate&&g.bit_depth===f.bit_depth)?'Possible matching file':'Possible additional file/version';}
  const resolution=resolutionKey(f);
  if(resolution&&other.files.length&&other.files.every(g=>resolutionKey(g)&&resolutionKey(g)!==resolution))return 'Resolution not on other server';
  if(f.size==null||!resolution||!f.codec)return 'Version not verified';
@@ -296,7 +298,7 @@ function statusText(r){
  if(r.status==='Destination only')return serverName('b')+' only';
  return r.status+(multipleFiles(r)?' · Multiple files':'')+(missingVersions(r)?' · Potential missing versions':'');
 }
-function movieTitle(r){const m=r.a||r.b;return m.title+' ('+(m.year??'?')+')';}
+function movieTitle(r){const m=r.a||r.b;return m.kind==='track'?[m.artist,m.album,m.title].filter(Boolean).join(' — ')+(m.disc||m.track?' (Disc '+(m.disc||'?')+', Track '+(m.track||'?')+')':''):m.title+' ('+(m.year??'?')+')';}
 function sortValue(r,i){
  if(sortColumn==='selected')return Number(chosen.has(i));
  if(sortColumn==='title')return movieTitle(r);
@@ -332,7 +334,7 @@ function draw(){
  const fmt=n=>n.toLocaleString();
  // Counts reflect compared rows, which can include ambiguous matches; count server records independently when supplied by backend.
  const ac=data.counts?.a,bc=data.counts?.b;
- const totals=ac!=null&&bc!=null?serverName('a')+': '+fmt(ac)+' movies | '+serverName('b')+': '+fmt(bc)+' movies | ':'';
+ const totals=ac!=null&&bc!=null?serverName('a')+': '+fmt(ac)+' '+($('mediaType').value==='artist'?'tracks':'movies')+' | '+serverName('b')+': '+fmt(bc)+' '+($('mediaType').value==='artist'?'tracks':'movies')+' | ':'';
  $('counts').textContent=totals+'Total comparison rows: '+fmt(rows.length)+' | Multiple files: '+fmt(rows.filter(multipleFiles).length)+' | Potential missing versions: '+fmt(rows.filter(missingVersions).length)+' | Showing '+(filtered.length?fmt(start+1)+'–'+fmt(end):'0')+' of '+fmt(filtered.length)+' | Selected: '+fmt(chosen.size);
  for(const {r,i} of filtered.slice(start,end)){
   visible.push(i);
@@ -372,10 +374,11 @@ function draw(){
  pageButton('Next',page+1,page===pages);pageButton('Last',pages,page===pages);
  const info=document.createElement('span');info.textContent='Page '+page+' of '+pages;nav.append(info);
 }
-let mediaBase=null, mediaTranscoded=false;
+let mediaBase=null, mediaTranscoded=false, audioPreview=false;
+function activePlayer(){return $(audioPreview?'audioPlayer':'mediaPlayer');}
 function loadMediaMode(){
  if(!mediaBase)return;
- const player=$('mediaPlayer'),mode=$('mediaMode').value;
+ const player=activePlayer(),mode=$('mediaMode').value;
  mediaTranscoded=mode==='transcode';
  player.pause();
  $('mediaMessage').textContent=mediaTranscoded?'Requesting 720p transcode from Plex...':'Loading direct video from Plex...';
@@ -384,16 +387,17 @@ function loadMediaMode(){
 }
 function openMedia(row,side,fileIndex){
  if(!data)return;
- const movie=data.rows[row][side], f=movie.files[fileIndex], modal=$('mediaModal'), player=$('mediaPlayer');
+ const movie=data.rows[row][side], f=movie.files[fileIndex], modal=$('mediaModal');
+ audioPreview=movie.kind==='track';$('mediaPlayer').hidden=audioPreview;$('audioPlayer').hidden=!audioPreview;$('mediaMode').disabled=audioPreview;
  $('mediaTitle').textContent=movie.title+' — '+serverName(side);
  $('mediaMessage').textContent='Loading video from Plex. Press play to preview.';
  $('mediaInfo').replaceChildren();
  const duration=f.duration==null?'Unknown':Math.floor(f.duration/60000)+' min '+Math.floor(f.duration/1000%60)+' sec';
- for(const [key,value] of [['Server',serverName(side)],['Plex title',movieTitle({a:movie})],['Filename',f.filename],['Original location',f.plex_path],['Resolution',f.resolution],['Video codec',f.codec],['Audio codec',f.audio],['Size',f.size==null?'Unknown':(f.size/1e9).toFixed(2)+' GB'],['Duration',duration]]){
+ for(const [key,value] of [['Server',serverName(side)],['Plex title',movieTitle({a:movie})],...(audioPreview?[['Artist',movie.artist],['Album',movie.album],['Track',movie.track],['Disc',movie.disc],['Bitrate',f.bitrate],['Sample rate',f.sample_rate],['Bit depth',f.bit_depth]]:[]),['Filename',f.filename],['Original location',f.plex_path],['Resolution',f.resolution],['Video codec',f.codec],['Audio codec',f.audio],['Size',f.size==null?'Unknown':(f.size/1e9).toFixed(2)+' GB'],['Duration',duration]]){
   const dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=key;dd.textContent=value||'Unknown';dd.style.overflowWrap='anywhere';$('mediaInfo').append(dt,dd);
  }
  mediaBase='/media-preview/'+encodeURIComponent(data.id)+'/'+row+'/'+side+'/'+fileIndex;
- $('mediaMode').value='auto';modal.showModal();loadMediaMode();
+ $('mediaMode').value=audioPreview?'direct':'auto';modal.showModal();loadMediaMode();
 }
 $('mediaPlayer').addEventListener('loadedmetadata',()=>{$('mediaMessage').textContent=mediaTranscoded?'Transcoded preview ready. Press play.':'Direct preview ready. Press play.';});
 $('mediaPlayer').addEventListener('error',()=>{
@@ -405,9 +409,11 @@ $('mediaPlayer').addEventListener('error',()=>{
   $('mediaPlayer').load();
  }else $('mediaMessage').textContent=mediaTranscoded?'Transcoded playback unavailable. Check Plex transcoder permissions, capacity and server logs.':'Direct playback unavailable. Try Transcode (720p).';
 });
-$('mediaModal').addEventListener('close',()=>{const player=$('mediaPlayer');mediaBase=null;player.pause();player.removeAttribute('src');player.load();});
+$('audioPlayer').addEventListener('loadedmetadata',()=>{$('mediaMessage').textContent='Audio preview ready. Press play.';});
+$('audioPlayer').addEventListener('error',()=>{if($('mediaModal').open&&audioPreview)$('mediaMessage').textContent='Audio playback unavailable. This format may require transcoding, which is not yet supported for music.';});
+$('mediaModal').addEventListener('close',()=>{mediaBase=null;for(const id of ['mediaPlayer','audioPlayer']){const player=$(id);player.pause();player.removeAttribute('src');player.load();}});
 function selectVisible(){visible.forEach(i=>chosen.add(i));draw();}
-function preview(){task(async()=>{if(!data||!chosen.size)throw Error('Select movies first');if(!storageReady()){await requestStorage();return;}$('execute').disabled=true;report('Checking destination files…');job=await api('/preview',{id:data.id,indices:[...chosen]});report(job);$('execute').disabled=false})}function run(){task(async()=>{if(!confirm('Copy the files listed in this preview? No overwrites.'))return;$('execute').disabled=true;await api('/run',{id:job.id});let timer=setInterval(async()=>{try{let j=await api('/job/'+job.id);report(j);if(j.state!=='running')clearInterval(timer)}catch(e){clearInterval(timer);report(e.message)}},1000)})}function syncCollections(){task(async()=>{if(!data||!chosen.size)throw Error('Select movies first');if(!confirm('Merge collection memberships for selected movies on destination?'))return;report(await api('/collections',{id:data.id,indices:[...chosen]}))})}
+function preview(){task(async()=>{if(!data||!chosen.size)throw Error('Select movies first');if(!storageReady()){await requestStorage();return;}$('execute').disabled=true;report('Checking destination files…');job=await api('/preview',{id:data.id,indices:[...chosen]});report(job);$('execute').disabled=false})}function run(){task(async()=>{if(!confirm('Copy the files listed in this preview? No overwrites.'))return;$('execute').disabled=true;await api('/run',{id:job.id});let timer=setInterval(async()=>{try{let j=await api('/job/'+job.id);report(j);if(j.state!=='running')clearInterval(timer)}catch(e){clearInterval(timer);report(e.message)}},1000)})}function syncCollections(){task(async()=>{if($('mediaType').value==='artist')throw Error('Music collection and playlist migration is not yet supported');if(!data||!chosen.size)throw Error('Select movies first');if(!confirm('Merge collection memberships for selected movies on destination?'))return;report(await api('/collections',{id:data.id,indices:[...chosen]}))})}
 let sessionCheckBusy=false,lastActivitySent=0,sessionRestoring=false;
 function resetSession(message){
  if($('mediaModal').open)$('mediaModal').close();

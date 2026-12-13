@@ -7,7 +7,7 @@ import subprocess
 import math
 import logging
 import requests
-app=Flask(__name__); app.secret_key=secrets.token_bytes(32)
+app=Flask(__name__); app.logger.setLevel(logging.INFO); app.secret_key=secrets.token_bytes(32)
 SERVERS={}; PLANS={}; JOBS={}; LOCK=threading.Lock()
 from plex_login import LoginRegistry
 from storage import mounted_storage, candidates
@@ -65,7 +65,10 @@ def library_items(section):
 def inventory(s,library,section=None,progress=None):
     section=section if section is not None else connect(s).library.section(library)
     rows=[]
+    started=time.monotonic()
     items=library_items(section)
+    app.logger.info('Comparison library retrieval: %d entries in %.2fs',len(items),time.monotonic()-started)
+    started=time.monotonic()
     if progress: progress(0,len(items))
     for m in items:
         files=[]
@@ -75,6 +78,7 @@ def inventory(s,library,section=None,progress=None):
                 files.append({'part_id':str(part.id), 'plex_path':part.file, 'duration':getattr(part,'duration',None) or getattr(media,'duration',None), 'filename':str(part.file or '').replace('\\','/').rsplit('/',1)[-1],'path':str(p) if p else None,'size':(p.stat().st_size if p.is_file() else None) if p else getattr(part,'size',None),'resolution':getattr(media,'videoResolution',None),'codec':getattr(media,'videoCodec',None),'audio':getattr(media,'audioCodec',None),'bitrate':getattr(media,'bitrate',None),'container':getattr(media,'container',None),'width':getattr(media,'width',None),'height':getattr(media,'height',None),'sample_rate':next((getattr(st,'samplingRate',None) for st in getattr(part,'streams',[]) if getattr(st,'streamType',None)==2),None),'bit_depth':next((getattr(st,'bitDepth',None) for st in getattr(part,'streams',[]) if getattr(st,'streamType',None)==2),None)})
         rows.append({'key':str(m.ratingKey),'title':m.title,'kind':{'artist':'track','photo':'photo'}.get(section.type,'movie'),'date_taken':str(getattr(m,'originallyAvailableAt',None) or ''),'artist':getattr(m,'originalTitle',None) or getattr(m,'grandparentTitle',''),'album_artist':getattr(m,'grandparentTitle',''),'album':getattr(m,'parentTitle',''),'track':getattr(m,'index',None),'disc':getattr(m,'parentIndex',None),'year':getattr(m,'year',None),'edition':getattr(m,'editionTitle',None) or '', 'ids':sorted(g.id for g in (getattr(m,'guids',None) or [])), 'files':files,'collections':sorted(c.tag for c in (getattr(m,'collections',None) or [])),'summary':getattr(m,'summary',None) or '', 'watched':bool(getattr(m,'viewCount',0)), 'added':m.addedAt.isoformat() if getattr(m,'addedAt',None) else None})
         if progress and (len(rows)%25==0 or len(rows)==len(items)): progress(len(rows),len(items))
+    app.logger.info('Comparison metadata extraction: %d entries in %.2fs',len(rows),time.monotonic()-started)
     return rows
 
 def matches(a,b):
@@ -320,9 +324,11 @@ def compare_request(q,owner,progress):
     progress('Verifying Plex server ownership')
     from concurrent.futures import ThreadPoolExecutor
     def load(side,server,library):
-        progress('Reading library metadata',side,0,None)
+        started=time.monotonic()
         section=connect(server).library.section(library)
-        items=inventory(server,library,section,lambda done,total: progress('Reading library metadata',side,done,total))
+        app.logger.info('Comparison %s ownership and library lookup: %.2fs',side,time.monotonic()-started)
+        items=inventory(server,library,section)
+        app.logger.info('Comparison %s library ready: %d entries in %.2fs',side,len(items),time.monotonic()-started)
         return section.type,items
     with ThreadPoolExecutor(max_workers=2) as pool:
         fa=pool.submit(load,'a',sa,q['al'])
@@ -336,9 +342,12 @@ def compare_request(q,owner,progress):
             for f in item['files']:
                 if not f.get('path') or not Path(f['path']).is_file(): raise ValueError('Photo comparison requires accessible original files')
                 f['sha256']=digest(Path(f['path']))
-    progress('Matching library entries',None,0,len(a))
-    rows=compare(a,b,lambda done,total: progress('Matching library entries',None,done,total))
+    progress('Matching library entries')
+    started=time.monotonic()
+    rows=compare(a,b)
+    app.logger.info('Comparison indexed matching: %d rows in %.2fs',len(rows),time.monotonic()-started)
     if q.get('exact'):
+        started=time.monotonic()
         progress('Verifying original file checksums')
         if not all(SERVERS[q[k]].get('root') for k in ('a','b')): raise ValueError('Configure storage on both servers for exact checksums')
         for r in rows:
@@ -351,40 +360,28 @@ def compare_request(q,owner,progress):
                 else:
                     sa=sorted((p.name[len(f.stem):],digest(p)) for f in af for p in subtitles(f)); sb=sorted((p.name[len(f.stem):],digest(p)) for f in bf for p in subtitles(f))
                     r['status']='Subtitle differences' if sa!=sb else ('Metadata differs' if r['a']['collections']!=r['b']['collections'] or r['a']['summary']!=r['b']['summary'] or r['a'].get('watched')!=r['b'].get('watched') or r['a'].get('added')!=r['b'].get('added') else 'Identical')
+        app.logger.info('Comparison exact checksum pass: %.2fs',time.monotonic()-started)
+    started=time.monotonic()
     for r in rows: r['source_candidates']=source_candidates(r,bool(q.get('exact')))
     progress('Preparing comparison results')
-    key=secrets.token_hex(12); PLANS[key]=(q,rows); return jsonify(id=key,rows=rows,counts={'a':len(a),'b':len(b)})
-@app.get('/compare/status/<key>')
-def comparison_status(key):
-    with LOCK:
-        state=COMPARISONS.get((session.get('owner'),key))
-        return jsonify(state if state is not None else {'phase':'Starting comparison','libraries':{}})
-
-@app.post('/compare/cancel')
-def comparison_cancel():
-    key=(session.get('owner'),str(request.json.get('progress_id','')))
-    with LOCK:
-        if key in COMPARISONS: COMPARISONS[key]['cancelled']=True
-    return jsonify(ok=True)
-
+    key=secrets.token_hex(12); PLANS[key]=(q,rows)
+    response=jsonify(id=key,rows=rows,counts={'a':len(a),'b':len(b)})
+    app.logger.info('Comparison result preparation: %.2fs',time.monotonic()-started)
+    return response
 @app.post('/compare')
 def comparison():
     q=request.json; owner=session.get('owner')
-    token=str(q.get('progress_id',''))
-    if not re.fullmatch(r'[a-f0-9]{32}',token): token=secrets.token_hex(16)
+    token=secrets.token_hex(16)
     key=(owner,token)
     with LOCK:
         if any(k[0]==owner for k in COMPARISONS): raise ValueError('A comparison is already running')
-        COMPARISONS[key]={'phase':'Starting comparison','libraries':{},'done':None,'total':None,'cancelled':False}
-    def progress(phase,side=None,done=None,total=None):
-        with LOCK:
-            state=COMPARISONS[key]
-            if state['cancelled']: raise ValueError('Comparison cancelled')
-            state['phase']=phase
-            if side: state['libraries'][side]={'done':done,'total':total}
-            else: state.update(done=done,total=total)
+        COMPARISONS[key]=True
+    started=time.monotonic()
+    def progress(phase):
+        app.logger.info('Comparison stage: %s (%.2fs elapsed)',phase,time.monotonic()-started)
     try: return compare_request(q,owner,progress)
     finally:
+        app.logger.info('Comparison request finished in %.2fs',time.monotonic()-started)
         with LOCK: COMPARISONS.pop(key,None)
 
 def local_preview(p, part, server, mode, audio_only, offset=0):

@@ -161,7 +161,7 @@ def comparison():
                 else:
                     sa=sorted((p.name[len(f.stem):],digest(p)) for f in af for p in subtitles(f)); sb=sorted((p.name[len(f.stem):],digest(p)) for f in bf for p in subtitles(f))
                     r['status']='Subtitle differences' if sa!=sb else ('Metadata differs' if r['a']['collections']!=r['b']['collections'] or r['a']['summary']!=r['b']['summary'] or r['a'].get('watched')!=r['b'].get('watched') or r['a'].get('added')!=r['b'].get('added') else 'Identical')
-    key=secrets.token_hex(12); PLANS[key]=(q,rows); return jsonify(id=key,rows=rows)
+    key=secrets.token_hex(12); PLANS[key]=(q,rows); return jsonify(id=key,rows=rows,counts={'a':len(a),'b':len(b)})
 @app.post('/preview')
 def preview():
     q,rows=PLANS[request.json['id']]; src=SERVERS[q['a']]; dst=SERVERS[q['b']]; ops=[]; warnings=[]

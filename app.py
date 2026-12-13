@@ -11,6 +11,8 @@ app=Flask(__name__); app.secret_key=secrets.token_bytes(32)
 SERVERS={}; PLANS={}; JOBS={}; LOCK=threading.Lock()
 from plex_login import LoginRegistry
 from storage import mounted_storage, candidates
+from smb_storage import Destination, relative_path
+SMB_DESTINATIONS={}
 LOGIN=LoginRegistry()
 SESSION_LOCK=threading.RLock()
 LAST_ACTIVE={}; SESSION_TIMEOUT={}; ACTIVE_REQUESTS={}; STREAMS={}
@@ -144,7 +146,11 @@ def clear_owner(owner):
         if j['q']['a'] in owned or j['q']['b'] in owned: JOBS.pop(key,None)
     for key in owned: SERVERS.pop(key,None)
     LAST_ACTIVE.pop(owner,None); SESSION_TIMEOUT.pop(owner,None)
-    return list(STREAMS.pop(owner,{}).values())
+    callbacks=list(STREAMS.pop(owner,{}).values())
+    for key,config in list(SMB_DESTINATIONS.items()):
+        if key[0]==owner:
+            SMB_DESTINATIONS.pop(key,None); callbacks.append(config['destination'].close)
+    return callbacks
 
 def expired(owner):
     return (owner in LAST_ACTIVE and
@@ -541,9 +547,82 @@ def media_preview(plan,row,side,file_index):
     response.call_on_close(cleanup)
     return response
 
+def plan_owned(plan):
+    q,rows=PLANS[plan]
+    src,dst=SERVERS[q['a']],SERVERS[q['b']]
+    if any(s['owner']!=session.get('owner') for s in (src,dst)): abort(403)
+    return q,rows,src,dst
+
+def smb_key(owner,q):
+    return owner,q['b'],q['bl']
+
+@app.post('/storage/smb/connect')
+def smb_connect():
+    q,rows,src,dst=plan_owned(request.json['id'])
+    owner=session.get('owner')
+    if running_transfer(owner): raise ValueError('Wait for the active transfer')
+    source=connect(src).library.section(q['al'])
+    target=connect(dst).library.section(q['bl'])
+    if len(source.locations)!=1 or len(target.locations)!=1:
+        raise ValueError('Direct SMB transfer currently requires single-location libraries')
+    config=Destination(str(request.json.get('host','')).strip(),str(request.json.get('share','')).strip(),
+                       str(request.json.get('folder','')).strip(),str(request.json.get('username','')),str(request.json.get('password','')))
+    try:
+        samples=[f for r in rows if r['b'] for f in r['b']['files'] if f.get('size') is not None][:3]
+        for f in samples:
+            path=config.path(relative_path(f['plex_path'],target.locations[0]))
+            if not config.exists(path) or config.size(path)!=f['size']:
+                raise ValueError('SMB folder does not match the destination Plex library')
+        if not samples and request.json.get('confirm_empty') is not True:
+            raise ValueError('No sample files available: explicitly confirm the destination folder mapping')
+        config.verify_write()
+    except Exception:
+        config.close()
+        raise ValueError('Could not verify destination mapping or write access; check the library folder and SMB permissions') from None
+    key=smb_key(owner,q)
+    previous=SMB_DESTINATIONS.get(key)
+    SMB_DESTINATIONS[key]={'destination':config,'source_prefix':source.locations[0]}
+    if previous: previous['destination'].close()
+    return jsonify(connected=True,root=config.root,source_prefix=source.locations[0],destination_prefix=target.locations[0])
+
+def original_stream(server,op):
+    p=connect(server)
+    item=p.fetchItem(int(op['rating_key']))
+    part=next((part for media in item.media for part in media.parts
+               if str(part.id)==op['part_id'] and part.file==op['src']),None)
+    if part is None or not re.fullmatch(r'/library/parts/\d+/[^?#]*',part.key or ''):
+        raise ValueError('Original media changed since comparison')
+    with requests.get(p.url(part.key,includeToken=False),headers={'X-Plex-Token':p._token,'Accept-Encoding':'identity'},
+                      stream=True,timeout=(10,60),allow_redirects=False) as response:
+        if response.status_code!=200: raise ValueError('Plex original download failed')
+        yield from response.iter_content(chunk_size=1024*1024)
+
+def smb_preview(q,rows,src,dst,config):
+    destination=config['destination']
+    ops=[]; warnings=['Original media only: external SRT/XMP sidecars are not copied by direct SMB mode. Use mounted storage for sidecars.',
+                      'Duplicate checks use SHA-256 during execution; existing files are never overwritten.']
+    for i in request.json['indices']:
+        if type(i) is not int or not 0<=i<len(rows): raise ValueError('Invalid row selection')
+        r=rows[i]; a=r['a']
+        if not a or r['status'] in ('Ambiguous','Unavailable file'): continue
+        for fi,f in enumerate(a['files']):
+            if 'files' in request.json and fi not in request.json['files'].get(str(i),[]): continue
+            if f.get('size') is None: warnings.append('Unknown source size: '+f['filename']);continue
+            target=destination.path(relative_path(f['plex_path'],config['source_prefix']))
+            ops.append({'src':f['plex_path'],'dst':target,'action':'verify or copy','rating_key':a['key'],'part_id':f['part_id'],'size':f['size']})
+    key=secrets.token_hex(12)
+    JOBS[key]={'ops':ops,'warnings':warnings,'state':'preview','q':q,'indices':request.json['indices'],'rows':rows,'log':[],
+               'smb':config}
+    return jsonify(id=key,ops=ops,warnings=warnings)
+
 @app.post('/preview')
 def preview():
-    q,rows=PLANS[request.json['id']]; src=SERVERS[q['a']]; dst=SERVERS[q['b']]; ops=[]; warnings=[]
+    q,rows,src,dst=plan_owned(request.json['id']); ops=[]; warnings=[]
+    if running_transfer(session.get('owner')): raise ValueError('Wait for the active transfer')
+    config=SMB_DESTINATIONS.get(smb_key(session.get('owner'),q))
+    if request.json.get('transport')=='smb':
+        if not config: raise ValueError('Connect destination SMB storage first')
+        return smb_preview(q,rows,src,dst,config)
     if not src.get('root') or not dst.get('root'): raise ValueError('Configure storage on both servers and compare again before file transfers')
     if any(f.get('path') is None for r in rows for side in ('a','b') if r[side] for f in r[side]['files']): raise ValueError('Run comparison again after configuring storage')
     for i in request.json['indices']:
@@ -576,9 +655,11 @@ def preview():
 @app.post('/run')
 def run():
     job=JOBS[request.json['id']]
+    if any(SERVERS[job['q'][k]]['owner']!=session.get('owner') for k in ('a','b')): abort(403)
+    if job.get('smb') and SMB_DESTINATIONS.get(smb_key(session.get('owner'),job['q'])) is not job['smb']: raise ValueError('Destination connection changed; preview again')
     connect(SERVERS[job['q']['a']]); connect(SERVERS[job['q']['b']])
     with LOCK:
-        if job['state']!='preview': raise ValueError('Job already started')
+        if job['state']!='preview' or running_transfer(session.get('owner')): raise ValueError('Job already started or transfer active')
         job['state']='running'
     def worker():
         try:
@@ -589,7 +670,9 @@ def run():
         for op in job['ops']:
             try:
                 if op['action']=='conflict': raise ValueError('Conflict not overwritten')
-                result=copy_verified(Path(op['src']),Path(op['dst']))
+                if job.get('smb'):
+                    result=job['smb']['destination'].publish(op['dst'],original_stream(SERVERS[job['q']['a']],op),op['size'])
+                else: result=copy_verified(Path(op['src']),Path(op['dst']))
                 job['log'].append(result+': '+op['dst'])
             except Exception as e: failed=True; job['log'].append(type(e).__name__+': '+op['dst'])
         try: connect(SERVERS[job['q']['b']]).library.section(job['q']['bl']).update()
@@ -597,7 +680,10 @@ def run():
         job['state']='completed with issues' if failed else 'completed; wait for Plex scan before collections'
     threading.Thread(target=worker,daemon=True).start(); return jsonify(ok=True)
 @app.get('/job/<key>')
-def job(key): return jsonify(state=JOBS[key]['state'],log=JOBS[key]['log'])
+def job(key):
+    j=JOBS[key]
+    if SERVERS[j['q']['a']]['owner']!=session.get('owner'): abort(403)
+    return jsonify(state=j['state'],log=j['log'])
 @app.post('/collections')
 def collections():
     q,rows=PLANS[request.json['id']]; connect(SERVERS[q['a']]); section=connect(SERVERS[q['b']]).library.section(q['bl']);

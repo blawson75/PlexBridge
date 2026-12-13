@@ -28,6 +28,22 @@ def storage_error(exc, stage='connect', side='b'):
     if isinstance(exc,ValueError): return 'Storage verification failed. Check the selected folder and library mapping.'
     return 'SMB operation failed. Check the server address, credentials, SMB signing support and share configuration. A permission problem could not be confirmed.'
 
+def test_login(host, username, password, side='b'):
+    """Authenticate an SMB session without opening a share."""
+    import smbclient
+    cache={}
+    try:
+        smbclient.register_session(host,username=username or None,password=password or None,
+                                   connection_cache=cache,connection_timeout=10,require_signing=True)
+        return {'state':'accepted','message':'SMB session established. Share and folder permissions have not been verified.'}
+    except Exception as exc:
+        message=storage_error(exc,'connect',side)
+        state='rejected' if message.startswith('Storage sign-in rejected') else 'unverified'
+        return {'state':state,'message':message}
+    finally:
+        try: smbclient.reset_connection_cache(connection_cache=cache)
+        except Exception: pass
+
 def relative_path(path, prefix):
     path=str(path).replace('\\','/')
     prefix=str(prefix).replace('\\','/').rstrip('/')+'/'
@@ -37,7 +53,7 @@ def relative_path(path, prefix):
         raise ValueError('Invalid SMB media path')
     return parts
 
-def discover_mappings(host, prefix, samples, username, password, diagnostics=None, side='b'):
+def discover_mappings(host, prefix, samples, username, password, diagnostics=None, side='b', stages=None):
     """Try bounded library-path suffixes; verify every candidate against known files."""
     import smbclient
     import time
@@ -54,10 +70,13 @@ def discover_mappings(host, prefix, samples, username, password, diagnostics=Non
     try:
         smbclient.register_session(host,username=username or None,password=password or None,
                                    connection_cache=cache,connection_timeout=5,require_signing=True)
+        if stages is not None: stages['login']='accepted'
         for share,folder in paths:
             if time.monotonic()>deadline: break
             root='\\\\'+host+'\\'+share+('\\'+folder.replace('/','\\') if folder else '')
             try:
+                smbclient.listdir(root,connection_cache=cache)
+                if stages is not None: stages['share']='accessible'
                 if all(smbclient.stat(ntpath.join(root,*relative_path(f['plex_path'],prefix)),
                                       connection_cache=cache).st_size==f['size'] for f in samples):
                     found.append({'host':host,'share':share,'folder':folder})
@@ -65,7 +84,9 @@ def discover_mappings(host, prefix, samples, username, password, diagnostics=Non
                 if diagnostics is not None: diagnostics.append(storage_error(exc,'read',side))
                 continue
     except Exception as exc:
-        if diagnostics is not None: diagnostics.append(storage_error(exc,'connect',side))
+        message=storage_error(exc,'connect',side)
+        if stages is not None: stages['login']='rejected' if message.startswith('Storage sign-in rejected') else 'unverified'
+        if diagnostics is not None: diagnostics.append(message)
     finally:
         try: smbclient.reset_connection_cache(connection_cache=cache)
         except Exception: pass
@@ -84,10 +105,14 @@ class Destination:
         self.kw={'connection_cache':self.cache}
         try:
             smbclient.register_session(host,username=username or None,password=password or None,connection_cache=self.cache,connection_timeout=15,require_signing=True)
-            if not smbclient.path.isdir(self.root,**self.kw): raise ValueError('Destination folder does not exist')
         except Exception as exc:
             self.close()
-            raise ValueError(storage_error(exc,'connect',side)) from None
+            raise ValueError('SMB session not established: '+storage_error(exc,'connect',side)) from None
+        try:
+            smbclient.listdir(self.root,**self.kw)
+        except Exception as exc:
+            self.close()
+            raise ValueError('SMB sign-in accepted, but share/folder access failed: '+storage_error(exc,'read',side)) from None
     def close(self):
         try: self.client.reset_connection_cache(connection_cache=self.cache)
         except Exception: pass

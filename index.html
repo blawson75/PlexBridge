@@ -23,7 +23,7 @@ button:disabled {
 @keyframes discovery-spin {
     to { transform: rotate(360deg); }
 }
-.results-scroll{max-height:60vh;overflow:auto;border:1px solid #48515b;border-radius:6px}
+.results-scroll{border:1px solid #48515b;border-radius:6px;overflow:visible}
 .results-scroll table{border-collapse:separate;border-spacing:0}
 .results-scroll th{position:sticky;top:0;background:#343c47;z-index:1}
 .results-scroll th button{background:transparent;border:0;padding:0;margin:0;text-align:left;color:inherit}
@@ -235,11 +235,11 @@ function sortValue(r,i){
  if(!m.files.length||m.files.some(f=>f.size==null))return -1;
  return m.files.reduce((sum,f)=>sum+Number(f.size),0);
 }
-function resetPage(){page=1;draw();$('resultsScroll').scrollTop=0;}
+function resetPage(){page=1;draw();$('resultsScroll').scrollIntoView({block:'start'});}
 function sortBy(column){
  sortDirection=sortColumn===column?-sortDirection:1;sortColumn=column;resetPage();
 }
-function goPage(n){page=n;draw();$('resultsScroll').scrollTop=0;}
+function goPage(n){page=n;draw();$('resultsScroll').scrollIntoView({block:'start'});}
 function draw(){
  const el=$('rows'),nav=$('pagination');el.replaceChildren();nav.replaceChildren();visible=[];
  for(const key of ['selected','title','a','b','status']){

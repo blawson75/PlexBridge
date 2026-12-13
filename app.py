@@ -3,6 +3,8 @@ from pathlib import Path, PurePosixPath
 from flask import Flask, request, render_template_string, jsonify, abort, session, Response
 import re
 import mimetypes
+import subprocess
+import logging
 import requests
 app=Flask(__name__); app.secret_key=secrets.token_bytes(32)
 SERVERS={}; PLANS={}; JOBS={}; LOCK=threading.Lock()
@@ -12,6 +14,7 @@ LOGIN=LoginRegistry()
 SESSION_LOCK=threading.RLock()
 LAST_ACTIVE={}; SESSION_TIMEOUT={}; ACTIVE_REQUESTS={}; STREAMS={}
 DEFAULT_TIMEOUT=60
+LOCAL_PREVIEW_LIMIT=threading.BoundedSemaphore(2)
 
 
 def digest(p):
@@ -284,6 +287,112 @@ def comparison():
                     sa=sorted((p.name[len(f.stem):],digest(p)) for f in af for p in subtitles(f)); sb=sorted((p.name[len(f.stem):],digest(p)) for f in bf for p in subtitles(f))
                     r['status']='Subtitle differences' if sa!=sb else ('Metadata differs' if r['a']['collections']!=r['b']['collections'] or r['a']['summary']!=r['b']['summary'] or r['a'].get('watched')!=r['b'].get('watched') or r['a'].get('added')!=r['b'].get('added') else 'Identical')
     key=secrets.token_hex(12); PLANS[key]=(q,rows); return jsonify(id=key,rows=rows,counts={'a':len(a),'b':len(b)})
+def local_preview(p, part, server, mode, audio_only):
+    """Pipe authenticated Plex bytes to FFmpeg; never put the Plex token in argv."""
+    binary=shutil.which('ffmpeg')
+    if not binary: return Response('FFmpeg is not installed on the application host',status=503)
+    if not LOCAL_PREVIEW_LIMIT.acquire(blocking=False):
+        return Response('Local preview capacity reached; close another preview',status=503)
+    owner=server['owner']
+    stream_id=secrets.token_hex(16)
+    lock=threading.Lock()
+    stopped=threading.Event()
+    proc=None
+    upstream=None
+    def cleanup():
+        with lock:
+            if stopped.is_set(): return
+            stopped.set()
+        try:
+            if proc is not None:
+                try: proc.kill()
+                except OSError: pass
+                try: proc.wait(timeout=5)
+                except (OSError,subprocess.TimeoutExpired): pass
+            if upstream is not None: upstream.close()
+        finally:
+            with SESSION_LOCK:
+                STREAMS.get(owner,{}).pop(stream_id,None)
+            LOCAL_PREVIEW_LIMIT.release()
+    try:
+        upstream=requests.get(p.url(part.key,includeToken=False),
+                              headers={'X-Plex-Token':p._token,'Accept-Encoding':'identity'},
+                              stream=True,timeout=(10,30),allow_redirects=False)
+        if upstream.status_code!=200:
+            app.logger.warning('Local preview input: Plex HTTP %s',upstream.status_code)
+            cleanup()
+            return Response('Plex rejected the original media request',status=502)
+        args=[binary,'-hide_banner','-loglevel','error','-nostdin',
+              '-protocol_whitelist','pipe','-i','pipe:0']
+        if audio_only:
+            args+=['-map','0:a:0','-vn','-sn','-dn','-c:a','libmp3lame','-b:a','192k','-f','mp3']
+            mime='audio/mpeg'
+        else:
+            args+=['-map','0:v:0','-map','0:a:0?','-sn','-dn']
+            if mode=='remux':
+                args+=['-c','copy']
+            else:
+                args+=['-vf',"scale=w='min(1280,iw)':h='min(720,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
+                       '-c:v','libx264','-preset','veryfast','-crf','23','-pix_fmt','yuv420p',
+                       '-threads','2','-c:a','aac','-b:a','128k','-ac','2']
+            args+=['-movflags','frag_keyframe+empty_moov+default_base_moof','-f','mp4']
+            mime='video/mp4'
+        proc=subprocess.Popen(args+['pipe:1'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL,bufsize=0)
+        with SESSION_LOCK:
+            valid=LOGIN.owns_session(owner)
+            if valid: STREAMS.setdefault(owner,{})[stream_id]=cleanup
+        if not valid:
+            cleanup()
+            return Response(status=401)
+        def feed():
+            try:
+                for chunk in upstream.iter_content(chunk_size=128*1024):
+                    if stopped.is_set(): break
+                    if chunk:
+                        view=memoryview(chunk)
+                        while view and not stopped.is_set():
+                            n=proc.stdin.write(view)
+                            if not n: raise OSError('FFmpeg input closed')
+                            view=view[n:]
+            except (OSError,ValueError,requests.RequestException):
+                pass
+            finally:
+                try: proc.stdin.close()
+                except (OSError,ValueError): pass
+        threading.Thread(target=feed,daemon=True).start()
+        # Bound startup time, including files that require seeking or have incompatible codecs.
+        import select
+        ready,_,_=select.select([proc.stdout],[],[],45)
+        first=os.read(proc.stdout.fileno(),65536) if ready else b''
+        if not first or stopped.is_set():
+            app.logger.warning('FFmpeg preview startup failed: mode=%s exit=%s',mode,proc.poll())
+            cleanup()
+            return Response('FFmpeg could not start the selected preview mode',status=502)
+        def chunks():
+            try:
+                yield first
+                while not stopped.is_set():
+                    ready,_,_=select.select([proc.stdout],[],[],45)
+                    if not ready:
+                        app.logger.warning('FFmpeg preview output stalled: mode=%s',mode)
+                        break
+                    chunk=os.read(proc.stdout.fileno(),65536)
+                    if not chunk: break
+                    yield chunk
+                if proc.poll() not in (None,0) and not stopped.is_set():
+                    app.logger.warning('FFmpeg preview exited: mode=%s status=%s',mode,proc.returncode)
+            finally:
+                cleanup()
+        response=Response(chunks(),headers={'Content-Type':mime,'Cache-Control':'private, no-store',
+                          'X-Content-Type-Options':'nosniff','X-Accel-Buffering':'no'})
+        response.call_on_close(cleanup)
+        return response
+    except (OSError,ValueError,requests.RequestException):
+        app.logger.warning('Local preview could not be initialized: mode=%s',mode)
+        cleanup()
+        return Response('Local FFmpeg preview could not be initialized',status=502)
+
 @app.get('/media-preview/<plan>/<int:row>/<side>/<int:file_index>')
 def media_preview(plan,row,side,file_index):
     # Resolve only a part recorded in this session's comparison. Never accept a URL or path from the browser.
@@ -305,12 +414,19 @@ def media_preview(plan,row,side,file_index):
     # Restrict upstream requests to an actual Plex media part, with no redirects.
     if not re.fullmatch(r'/library/parts/\d+/[^?#]*',part.key or ''): abort(404)
     headers={'X-Plex-Token':p._token,'Accept-Encoding':'identity'}
-    transcoded=request.args.get('mode')=='transcode'
+    mode=request.args.get('mode','direct')
+    if mode not in ('direct','transcode','remux','ffmpeg'): return Response('Unknown playback mode',status=400)
+    transcoded=mode=='transcode'
     params=None
     endpoint=part.key
     audio_only=movie.get('kind')=='track'
     photo_only=movie.get('kind')=='photo'
-    if transcoded and photo_only: return Response(status=400)
+    if mode!='direct' and photo_only: return Response(status=400)
+    if mode in ('remux','ffmpeg'):
+        if audio_only and mode=='remux': return Response('Remux is available for video only',status=400)
+        if mode=='remux' and (str(selected.get('codec')).lower()!='h264' or str(selected.get('audio')).lower() not in ('aac','none','')):
+            return Response('Remux requires H.264 video and AAC audio',status=422)
+        return local_preview(p,part,server,mode,audio_only)
     transcode_base='/music/:/transcode/universal/' if audio_only else '/video/:/transcode/universal/'
     if transcoded:
         # Progressive MP4 avoids external playlist URLs and keeps credentials on the host.
@@ -338,6 +454,7 @@ def media_preview(plan,row,side,file_index):
     except requests.RequestException:
         return Response('Media server unavailable',status=502)
     if upstream.status_code not in (200,206,416):
+        app.logger.warning('Plex preview HTTP %s, mode=%s',upstream.status_code,mode)
         upstream.close()
         return Response('Plex could not supply this media file',status=502)
     out={k:upstream.headers[k] for k in ('Content-Length','Content-Range','Accept-Ranges') if k in upstream.headers}

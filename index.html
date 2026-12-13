@@ -30,6 +30,9 @@ button:disabled {
 .results-toolbar,.pagination{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:10px 0}
 .pagination button[aria-current="page"]{background:#e5a00d;color:#171b21}
 #counts{flex:1;min-width:220px}
+.file-preview-button{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;min-width:28px;box-sizing:border-box;border-radius:50%;padding:0;margin:3px 4px;font-size:12px;line-height:1;vertical-align:middle}
+.file-preview-button:hover:not(:disabled){background:#e5a00d;color:#171b21}
+.file-preview-button:focus-visible{outline:2px solid #e5a00d;outline-offset:3px}
 dialog::backdrop{background:rgba(0,0,0,.72)}
 </style></head><body><h1>PlexBridge <small>0.2.0-dev</small></h1><div id="operationStatus" role="status" aria-live="polite"></div><p>Compare, copy and reconcile movie libraries without deleting source media.</p><section><h2>1 · Plex account</h2><p>Sign in using your Plex account. Only servers you own can be used.</p>
 <button id="signIn" onclick="signIn()">Sign in with Plex</button>
@@ -337,8 +340,8 @@ function draw(){
     const name=document.createElement('div');name.style.overflowWrap='anywhere';name.textContent=f.filename||'Filename unavailable';
     const details=document.createElement('small');details.textContent=describe({files:[f]});
     const hint=document.createElement('small');hint.style.display='block';hint.textContent=r.status==='Ambiguous'?'Ambiguous movie match — review manually':versionHint(f,other);if(hint.textContent.startsWith('Resolution not')||hint.textContent.startsWith('Possible additional'))hint.style.color='#e5a00d';
-    const previewButton=document.createElement('button');previewButton.type='button';previewButton.textContent='▶ Preview video';previewButton.onclick=()=>openMedia(i,side,fileIndex);previewButton.disabled=!f.part_id;
-    item.append(name,details,hint,previewButton);cell.append(item);
+    const previewButton=document.createElement('button');previewButton.type='button';previewButton.className='file-preview-button';previewButton.textContent='▶';previewButton.title='Preview file';previewButton.setAttribute('aria-label','Preview file: '+(f.filename||'media'));previewButton.onclick=()=>openMedia(i,side,fileIndex);previewButton.disabled=!f.part_id;
+    item.append(name,details,previewButton,hint);cell.append(item);
    }
   }
   tr.insertCell().textContent=statusText(r);

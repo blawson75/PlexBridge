@@ -99,6 +99,19 @@ button:not(:disabled):active{filter:brightness(1.15)}
 .preview-stage:fullscreen video{max-height:none}
 @media(max-width:600px){.player-buttons{gap:2px}.player-buttons button{min-width:26px;padding:3px}.player-time{font-size:11px}#previewVolume{width:45px}#previewTimeline.player-controls{padding:18px 7px 5px}.preview-stage{min-height:190px}}
 @media(pointer:coarse){.player-buttons button{min-height:40px}.preview-stage.controls-idle:focus-within #previewTimeline{opacity:1;pointer-events:auto}}
+#smbDialog{background:#242a32;color:#eee;border:1px solid #626c79;border-radius:12px;padding:20px;width:min(600px,calc(100vw - 48px));max-height:85vh;overflow:auto;box-sizing:border-box}
+#smbDialog [hidden]{display:none!important}
+.wizard-destination{color:#e5a00d;font-weight:600;margin:0 0 14px}
+.wizard-progress{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;font-size:12px;margin:12px 0}
+.wizard-progress span{padding:8px 4px;border-bottom:3px solid #48515b;color:#bbc4cf;text-align:center}
+.wizard-progress span.current{border-color:#e5a00d;color:#fff;font-weight:600}
+#smbDialog .wizard-page{background:#303842;padding:14px;margin:12px 0}
+#smbDialog h3{margin-top:0}
+#smbDialog label{display:block;margin-top:10px}
+#smbDialog input:not([type=checkbox]),#smbDialog select{display:block;width:100%;box-sizing:border-box;margin:5px 0}
+#smbDialog .wizard-help{font-size:12px;color:#bbc4cf;line-height:1.5}
+#smbStatus{color:#e5a00d;min-height:1.3em;overflow-wrap:anywhere}
+.wizard-actions{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:5px}
 </style><style>
 html.busy, html.busy * {
     cursor: wait !important;
@@ -168,7 +181,37 @@ dialog::backdrop{background:rgba(0,0,0,.72)}
 <div class="compare-actions"><label><input type="checkbox" id="exact">Exact checksums <small>(requires mounted storage)</small></label><div class="compare-action-buttons"><button id="compareButton" disabled onclick="compare()">Compare</button></div></div>
 <div id="resultFilters" class="compare-filters" hidden><select id="filter" onchange="resetPage()"><option value="Missing from Destination" selected>Missing from Destination</option><option>Differences</option><option>All</option><option value="Source only">Source only</option><option value="Destination only">Destination only</option><option>Different files</option><option>Multiple versions or files</option><option>Potential missing versions</option><option>Subtitle differences</option><option>Metadata differs</option><option>Identical</option><option>Probable match</option><option>Ambiguous</option><option>Unavailable file</option></select><input id="search" placeholder="Search titles or filenames" oninput="resetPage()"><button type="button" onclick="chosen.clear();filePicks.clear();draw()" title="Deselect every selected row and file across all pages">Deselect all</button></div><div class="results-toolbar"><span id="counts" role="status" aria-live="polite"></span><label id="pageSizeControl" hidden>Rows per page <select id="pageSize" onchange="resetPage()"><option>10</option><option selected>20</option><option>50</option><option>100</option><option value="all">ALL</option></select></label></div>
 <div class="results-scroll" id="resultsScroll" hidden tabindex="0" aria-label="Scrollable movie comparison"><table><thead><tr><th scope="col"><button onclick="sortBy('selected')" aria-label="Sort by selection">Selected <span id="sort_selected"></span></button></th><th scope="col"><button onclick="sortBy('title')"><span id="titleHeading">Movie</span> <span id="sort_title"></span></button></th><th scope="col"><button onclick="sortBy('a')"><span id="sourceHeading">Source</span> <span id="sort_a"></span></button></th><th scope="col"><button onclick="sortBy('b')"><span id="destinationHeading">Destination</span> <span id="sort_b"></span></button></th><th scope="col"><button onclick="sortBy('status')">Status <span id="sort_status"></span></button></th></tr></thead><tbody id="rows"></tbody></table></div>
-<nav id="pagination" hidden class="pagination" aria-label="Comparison pages"></nav><button id="transferPreviewButton" hidden onclick="preview()">Preview file transfer</button><div id="storagePanel" hidden><h3>Media storage required for exact comparison or sidecars</h3><p>Choose a matching mounted folder for each selected library. Compare again after configuring storage.</p><div id="storageFields"></div><button onclick="configureStorage()">Confirm storage folders</button><button onclick="$('storagePanel').hidden=true">Cancel</button></div><button id="collectionButton" hidden onclick="syncCollections()">Merge selected collection memberships</button></section><dialog id="smbDialog" style="background:#242a32;color:#eee;border:1px solid #626c79;border-radius:12px;padding:20px;width:min(540px,90vw)"><form id="smbForm"><h2>Connect destination storage</h2><p id="smbDestination"></p><p>Original media is downloaded through Plex. Only the destination SMB share needs storage credentials.</p><div class="server-panel"><p>Enter your NAS or network storage credentials. Leave blank only if guest access is supported.</p><label for="smbUser">SMB username</label><input id="smbUser" autocomplete="username"><label for="smbPassword">SMB password</label><input id="smbPassword" type="password" autocomplete="current-password"></div><div id="smbMatches" hidden><label for="smbMapping">Verified library folders</label><select id="smbMapping"></select><button type="button" id="smbUseMatch">Use selected folder</button></div><details id="smbAdvanced"><summary>Advanced connection settings</summary><label><input id="smbManual" type="checkbox">Use manual connection settings</label><div><label for="smbHost">SMB server address</label><input id="smbHost" placeholder="NAS hostname or IP"></div><div><label for="smbShare">Share name</label><input id="smbShare" placeholder="e.g. Movies"></div><div><label for="smbFolder">Folder within share (optional)</label><input id="smbFolder" placeholder="e.g. Media/Movies"></div><label><input id="smbEmpty" type="checkbox">I confirm this is the correct library folder if no sample files exist.</label></details><p>Credentials are session-only. Direct SMB mode copies original media, not external subtitles or XMP sidecars.</p><p id="smbStatus" role="status"></p><button id="smbConnect" type="submit">Discover and connect</button><button type="button" onclick="$('smbDialog').close()">Cancel</button><button type="button" onclick="$('smbDialog').close();task(requestStorage)">Use mounted folders instead</button></form></dialog><dialog id="mediaModal" aria-labelledby="mediaTitle" style="background:#242a32;color:#eee;border:1px solid #626c79;border-radius:12px;padding:20px;width:min(900px,90vw);max-height:90vh;overflow:auto">
+<nav id="pagination" hidden class="pagination" aria-label="Comparison pages"></nav><button id="transferPreviewButton" hidden onclick="preview()">Preview file transfer</button><div id="storagePanel" hidden><h3>Media storage required for exact comparison or sidecars</h3><p>Choose a matching mounted folder for each selected library. Compare again after configuring storage.</p><div id="storageFields"></div><button onclick="configureStorage()">Confirm storage folders</button><button onclick="$('storagePanel').hidden=true">Cancel</button></div><button id="collectionButton" hidden onclick="syncCollections()">Merge selected collection memberships</button></section><dialog id="smbDialog" aria-labelledby="smbTitle"><form id="smbForm">
+<div class="media-modal-heading"><h2 id="smbTitle">File share connection wizard</h2><button type="button" class="media-close-button" aria-label="Close connection wizard" title="Close" onclick="closeSmbWizard()">×</button></div>
+<p id="smbDestination" class="wizard-destination"></p>
+<div class="wizard-progress" aria-label="Connection progress"><span id="smbStep1">1. Get started</span><span id="smbStep2">2. Sign in</span><span id="smbStep3">3. Find folder</span><span id="smbStep4">4. Verify</span></div>
+<section class="wizard-page" data-smb-step="1">
+<h3>Connect to your movie storage</h3><p>PlexBridge can read original movies from your source Plex server. To save copies, it needs permission to write to the folder used by your destination Plex library.</p>
+<p>A file share is a folder made available over your network by a NAS or computer. SMB (also called Windows file sharing) is the most common option.</p>
+<p>We will try to locate that folder automatically. You do not need to know its network address or share name to get started. No movies will be copied until you review and approve a transfer.</p>
+</section>
+<section class="wizard-page" data-smb-step="2" hidden>
+<h3>Sign in to your network storage</h3><p>Use the account you normally use to open shared folders on the destination NAS or computer. This may be different from your Plex account. The account needs permission to create files in the movie folder.</p>
+<label for="smbUser">Storage username</label><input id="smbUser" autocomplete="username" placeholder="Your NAS or computer username">
+<label for="smbPassword">Storage password</label><input id="smbPassword" type="password" autocomplete="current-password">
+<p class="wizard-help">Not sure? Check the Users or Shared Folders settings in your NAS administration page, or ask the person who manages it. Leave both fields blank only if the share permits guest access. Credentials are used for this session only.</p>
+</section>
+<section class="wizard-page" data-smb-step="3" hidden>
+<h3>Find the destination movie folder</h3><p id="smbFindHelp">PlexBridge will use the server address and movie locations reported by Plex to find matching shared folders.</p>
+<div id="smbMatches" hidden><label for="smbMapping">Matching folders</label><select id="smbMapping"></select><p class="wizard-help">Choose the folder that contains the destination library. Each option matched known movie filenames and sizes.</p></div>
+<details id="smbAdvanced"><summary>Enter a folder manually</summary>
+<label><input id="smbManual" type="checkbox">Use manual connection settings</label>
+<label for="smbHost">Storage server address</label><input id="smbHost" placeholder="e.g. 192.168.0.100"><p class="wizard-help">The name or IP address of the NAS or computer that stores your destination movies. This can be different from the Plex server.</p>
+<label for="smbShare">Shared folder name</label><input id="smbShare" placeholder="e.g. Movies"><p class="wizard-help">In Windows File Explorer, a network folder such as \\NAS\Movies has server NAS and share Movies. On a NAS, look under Shared Folders.</p>
+<label for="smbFolder">Folder inside the share (optional)</label><input id="smbFolder" placeholder="e.g. Media/Movies"><p class="wizard-help">Leave blank if the share itself is the Plex library folder. Otherwise enter the folder path inside the share.</p>
+<label><input id="smbEmpty" type="checkbox">I confirm this is the correct destination library folder if it has no sample files.</label>
+</details></section>
+<section class="wizard-page" data-smb-step="4" hidden><h3>Verify the connection</h3><p id="smbVerifyText">PlexBridge will check the folder against existing movie files and test whether it can create and remove a small temporary test file.</p><p>No movie files will be changed during this check. After verification, your transfer preview will open automatically.</p></section>
+<p id="smbStatus" role="status" aria-live="polite"></p>
+<p class="wizard-help">Direct SMB transfers copy original media only. External subtitles and XMP sidecars require mounted folders.</p>
+<div class="wizard-actions"><button type="button" id="smbBack">Back</button><button type="submit" id="smbConnect">Next</button><button type="button" onclick="closeSmbWizard()">Cancel</button></div>
+<button type="button" class="secondary-action" id="smbMounted" onclick="closeSmbWizard();task(requestStorage)">Use existing mounted folders instead</button>
+</form></dialog><dialog id="mediaModal" aria-labelledby="mediaTitle" style="background:#242a32;color:#eee;border:1px solid #626c79;border-radius:12px;padding:20px;width:min(900px,90vw);max-height:90vh;overflow:auto">
 <div class="media-modal-heading"><h2 id="mediaTitle">Media preview</h2><button type="button" class="media-close-button" title="Close preview" aria-label="Close preview" onclick="document.getElementById('mediaModal').close()">×</button></div><img id="photoPlayer" alt="Photo preview" hidden style="max-width:100%;max-height:65vh;object-fit:contain"><div id="previewStage" class="preview-stage" tabindex="0" aria-label="Media player"><audio id="audioPlayer" preload="metadata" hidden></audio><video id="mediaPlayer" playsinline preload="metadata"></video><div id="audioBackdrop" hidden aria-hidden="true"><svg viewBox="0 0 24 24" width="64" height="64" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="2"/><path d="M12 5a7 7 0 0 0-7 7m7 7a7 7 0 0 0 7-7"/></svg></div><button id="centerPlay" type="button" onclick="togglePreviewPlayback()" aria-label="Play preview" title="Play preview">▶</button>
 <div id="previewTimeline" class="player-controls" hidden>
  <input id="previewSeek" type="range" min="0" max="0" step="1" value="0" aria-label="Playback position">
@@ -405,52 +448,80 @@ function configureStorage(){task(async()=>{
 function storageReady(){return servers.a?.storage&&servers.b?.storage;}
 const smbConnections=new Set();
 function smbSelectionKey(){return JSON.stringify([servers.a?.id,$('al').value,servers.b?.id,$('bl').value]);}
-let smbMappings=[],smbDialogPlan=null;
+let smbMappings=[],smbDialogPlan=null,smbStep=1,smbWizardEpoch=0,smbWorking=false;
+function smbWizardPage(step){
+ smbStep=step;
+ document.querySelectorAll('[data-smb-step]').forEach(el=>{el.hidden=Number(el.dataset.smbStep)!==step;});
+ for(let n=1;n<=4;n++){
+  const el=$('smbStep'+n);el.classList.toggle('current',n===step);
+  if(n===step)el.setAttribute('aria-current','step');else el.removeAttribute('aria-current');
+ }
+ $('smbBack').disabled=smbWorking||step===1;
+ $('smbConnect').disabled=smbWorking||step===4;
+ $('smbConnect').textContent=step===1?'Next':step===2?'Find my movie folder':step===3?'Verify and preview':'Verifying…';
+ $('smbMounted').disabled=smbWorking;
+}
+function closeSmbWizard(){smbWizardEpoch++;smbDialogPlan=null;$('smbPassword').value='';$('smbDialog').close();}
 function openSmbDialog(){
+ smbWizardEpoch++;smbWorking=false;
  $('smbForm').reset();$('smbStatus').textContent='';$('smbDestination').textContent=serverName('b')+' — '+$('bl').value;
  $('smbAdvanced').open=false;$('smbMatches').hidden=true;smbMappings=[];smbDialogPlan=data?.id;
- $('smbDialog').showModal();
+ $('smbFindHelp').textContent='PlexBridge will try to find the destination folder automatically.';
+ smbWizardPage(1);$('smbDialog').showModal();
 }
-$('smbDialog').addEventListener('close',()=>{$('smbPassword').value='';smbMappings=[];smbDialogPlan=null;});
+$('smbDialog').addEventListener('cancel',e=>{e.preventDefault();closeSmbWizard();});
+$('smbDialog').addEventListener('close',()=>{if(!$('smbDialog').open){smbWizardEpoch++;$('smbPassword').value='';smbMappings=[];smbDialogPlan=null;smbWorking=false;}});
 function smbCredentials(){return {username:$('smbUser').value,password:$('smbPassword').value};}
-async function connectSmbMapping(mapping,plan,key){
- $('smbStatus').textContent='Verifying destination folder and write access…';
+function smbWizardCurrent(epoch,plan){return epoch===smbWizardEpoch&&$('smbDialog').open&&data?.id===plan&&smbDialogPlan===plan;}
+async function connectSmbMapping(mapping,plan,key,epoch){
+ if(!smbWizardCurrent(epoch,plan))return;
+ smbWorking=true;smbWizardPage(4);
+ $('smbStatus').textContent='Checking the destination folder and testing write permission…';
  await api('/storage/smb/connect',{id:plan,...mapping,...smbCredentials(),confirm_empty:$('smbEmpty').checked});
- if(data?.id!==plan||smbSelectionKey()!==key||!$('smbDialog').open)throw Error('Comparison changed; preview again');
- smbConnections.add(key);$('smbDialog').close();preview();
+ if(!smbWizardCurrent(epoch,plan)||smbSelectionKey()!==key)return;
+ smbConnections.add(key);closeSmbWizard();preview();
 }
-async function smbSubmit(useMatch=false){
- if(!data||$('smbConnect').disabled||smbDialogPlan!==data.id)return;
- const plan=data.id,key=smbSelectionKey();$('smbConnect').disabled=true;$('smbUseMatch').disabled=true;
- let keepPassword=false;
+$('smbBack').addEventListener('click',()=>{if(!smbWorking){$('smbStatus').textContent='';smbWizardPage(Math.max(1,smbStep-1));}});
+$('smbAdvanced').addEventListener('toggle',()=>{if($('smbAdvanced').open)$('smbManual').checked=true;});
+async function smbSubmit(){
+ if(!data||smbWorking||smbDialogPlan!==data.id)return;
+ if(smbStep===1){smbWizardPage(2);return;}
+ const plan=data.id,key=smbSelectionKey(),epoch=smbWizardEpoch,from=smbStep;
+ smbWorking=true;smbWizardPage(smbStep);
  try{
-  if(useMatch){
-   const mapping=smbMappings[Number($('smbMapping').value)];if(!mapping)throw Error('Choose a verified folder');
-   await connectSmbMapping(mapping,plan,key);return;
+  if(from===3){
+   let mapping;
+   if($('smbManual').checked){
+    const host=$('smbHost').value.trim(),share=$('smbShare').value.trim();
+    if(!host||!share)throw Error('Enter the storage server address and shared folder name, or go back to retry automatic discovery.');
+    mapping={host,share,folder:$('smbFolder').value.trim()};
+   }else{
+    mapping=smbMappings[Number($('smbMapping').value)];
+    if(!mapping)throw Error('Choose a matching folder or enter one manually.');
+   }
+   await connectSmbMapping(mapping,plan,key,epoch);return;
   }
-  $('smbMatches').hidden=true;
-  if($('smbManual').checked){
-   const host=$('smbHost').value.trim(),share=$('smbShare').value.trim();
-   if(!host||!share)throw Error('Enter a server address and share name');
-   await connectSmbMapping({host,share,folder:$('smbFolder').value.trim()},plan,key);return;
-  }
-  $('smbStatus').textContent='Locating the destination server and matching media folders…';
+  smbWizardPage(3);$('smbMatches').hidden=true;$('smbAdvanced').open=false;$('smbManual').checked=false;
+  $('smbStatus').textContent='Searching for your destination movie folder… This can take a moment.';
   const result=await api('/storage/smb/discover',{id:plan,...smbCredentials()});
-  if(data?.id!==plan||!$('smbDialog').open||smbDialogPlan!==plan)return;
+  if(!smbWizardCurrent(epoch,plan))return;
   $('smbHost').value=result.host||'';
   smbMappings=result.mappings||[];
-  if(smbMappings.length===1){await connectSmbMapping(smbMappings[0],plan,key);return;}
-  if(smbMappings.length>1){
+  if(smbMappings.length){
    $('smbMapping').replaceChildren();smbMappings.forEach((m,i)=>opt($('smbMapping'),String(i),m.host+'/'+m.share+(m.folder?'/'+m.folder:'')));
-   $('smbMatches').hidden=false;$('smbStatus').textContent='Several verified folders found. Choose the correct destination.';keepPassword=true;return;
+   $('smbMatches').hidden=false;$('smbStatus').textContent=smbMappings.length===1?'One matching folder found. Confirm it to continue.':'Several matching folders found. Choose the correct destination.';
+  }else{
+   $('smbStatus').textContent=result.reason||'No matching folder was found.';
+   $('smbFindHelp').textContent='Automatic discovery could not find a matching folder. Go back to check your credentials, or enter the storage details below.';
+   $('smbAdvanced').open=true;$('smbManual').checked=true;
   }
-  $('smbStatus').textContent=result.reason||'Automatic discovery could not verify a folder.';
-  $('smbAdvanced').open=true;$('smbManual').checked=true;
- }catch(e){$('smbStatus').textContent=e.message;}
- finally{if(!keepPassword)$('smbPassword').value='';$('smbConnect').disabled=false;$('smbUseMatch').disabled=false;}
+ }catch(e){
+  if(smbWizardCurrent(epoch,plan)){$('smbStatus').textContent=e.message;smbWizardPage(from===2?2:3);}
+ }finally{
+  if(smbWizardCurrent(epoch,plan)){smbWorking=false;smbWizardPage(smbStep===4?3:smbStep);}
+ }
 }
 $('smbForm').addEventListener('submit',e=>{e.preventDefault();smbSubmit();});
-$('smbUseMatch').addEventListener('click',()=>smbSubmit(true));
 const filePicks=new Map();
 let comparisonStatus=null, comparisonTimer=null, comparisonBusy=false, transferBusy=false, swapBusy=false, remoteTransferBusy=false;
 function updateSwapState(){$('swapDirection').disabled=comparisonBusy||transferBusy||swapBusy||remoteTransferBusy||refreshingLibraries;}

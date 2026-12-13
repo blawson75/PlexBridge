@@ -41,7 +41,7 @@ button:disabled {
 dialog::backdrop{background:rgba(0,0,0,.72)}
 </style></head><body><h1>PlexBridge <small>0.2.0-dev</small></h1><div id="operationStatus" role="status" aria-live="polite"></div><p>Compare, copy and reconcile movie libraries without deleting source media.</p><section><h2>1 · Plex account</h2><p>Sign in using your Plex account. Only servers you own can be used.</p>
 <button id="signIn" onclick="signIn()">Sign in with Plex</button>
-<span id="loginStatus" role="status" aria-live="polite"></span>
+<span id="loginStatus" role="status" aria-live="polite"></span><span id="sessionControls" hidden><button id="signOut" onclick="signOut()">Sign out</button><label>Idle timeout (minutes) <input id="idleMinutes" type="number" min="1" max="1440" value="60" style="width:85px"></label><button onclick="saveSessionSettings()">Apply</button></span>
 <dialog id="loginModal" aria-labelledby="loginTitle" style="background:#242a32;color:#eee;border:1px solid #626c79;border-radius:12px;padding:28px;max-width:440px;width:85%">
 <h2 id="loginTitle">Sign in to Plex</h2>
 <p><span class="discovery-spinner" aria-hidden="true"></span> <span id="modalStatus" role="status" aria-live="polite">Preparing secure sign-in...</span></p>
@@ -55,7 +55,7 @@ dialog::backdrop{background:rgba(0,0,0,.72)}
 <div class="media-modal-heading"><h2 id="mediaTitle">Media preview</h2><button type="button" class="media-close-button" title="Close preview" aria-label="Close preview" onclick="document.getElementById('mediaModal').close()">×</button></div><video id="mediaPlayer" controls playsinline preload="metadata" style="width:100%;max-height:52vh;background:black"></video>
 <p id="mediaMessage" role="status" aria-live="polite"></p><label>Playback <select id="mediaMode" onchange="loadMediaMode()"><option value="auto">Auto (try direct, then transcode)</option><option value="direct">Direct play</option><option value="transcode">Transcode (720p)</option></select></label><small>Transcoded previews may take longer to start and may not support seeking.</small><dl id="mediaInfo"></dl><button type="button" onclick="document.getElementById('mediaModal').close()">Close preview</button></dialog>
 <section><h2>3 · Transfer preview / activity</h2><pre id="log"></pre><button id="execute" disabled onclick="run()">Approve and copy</button></section><script>
-const csrf={{csrf|tojson}}, $=id=>document.getElementById(id);let servers={},data=null,chosen=new Set(),visible=[],job=null;async function api(path,body){let r=await fetch(path,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-CSRF':csrf},body:JSON.stringify(body)});let x=await r.json();if(!r.ok)throw Error(x.error||r.status);return x}function report(x){$('log').textContent=typeof x==='string'?x:JSON.stringify(x,null,2)}let busyCount=0;
+const csrf={{csrf|tojson}}, $=id=>document.getElementById(id);let servers={},data=null,chosen=new Set(),visible=[],job=null;async function api(path,body){let r=await fetch(path,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-CSRF':csrf},body:JSON.stringify(body)});let x=await r.json();if(r.status===401&&accountId){resetSession('Plex session expired. Please sign in again.');}if(!r.ok)throw Error(x.error||r.status);return x}function report(x){$('log').textContent=typeof x==='string'?x:JSON.stringify(x,null,2)}let busyCount=0;
 async function task(fn){
  busyCount++;document.documentElement.classList.add('busy');
  $('operationStatus').textContent='Working...';
@@ -130,7 +130,7 @@ async function signIn(){
     message.textContent='Signed in. Loading Plex servers...';
     status.textContent='Signed in as '+result.name;
     const list=await api('/login/servers',{account:accountId});
-    resources=list;refreshServers();
+    resources=list;refreshServers();$('sessionControls').hidden=false;
     status.textContent+=' — '+list.length+' server(s) available.';
     return;
    }
@@ -399,4 +399,61 @@ $('mediaPlayer').addEventListener('error',()=>{
 $('mediaModal').addEventListener('close',()=>{const player=$('mediaPlayer');mediaBase=null;player.pause();player.removeAttribute('src');player.load();});
 function selectVisible(){visible.forEach(i=>chosen.add(i));draw();}
 function preview(){task(async()=>{if(!data||!chosen.size)throw Error('Select movies first');if(!storageReady()){await requestStorage();return;}$('execute').disabled=true;report('Checking destination files…');job=await api('/preview',{id:data.id,indices:[...chosen]});report(job);$('execute').disabled=false})}function run(){task(async()=>{if(!confirm('Copy the files listed in this preview? No overwrites.'))return;$('execute').disabled=true;await api('/run',{id:job.id});let timer=setInterval(async()=>{try{let j=await api('/job/'+job.id);report(j);if(j.state!=='running')clearInterval(timer)}catch(e){clearInterval(timer);report(e.message)}},1000)})}function syncCollections(){task(async()=>{if(!data||!chosen.size)throw Error('Select movies first');if(!confirm('Merge collection memberships for selected movies on destination?'))return;report(await api('/collections',{id:data.id,indices:[...chosen]}))})}
+let sessionCheckBusy=false,lastActivitySent=0,sessionRestoring=false;
+function resetSession(message){
+ if($('mediaModal').open)$('mediaModal').close();
+ accountId=null;resources=[];servers={};resourceSelections={a:'',b:''};
+ selectionVersion.a++;selectionVersion.b++;
+ refreshServers();libs('a');libs('b');invalidate();
+ $('mediaInfo').replaceChildren();$('mediaTitle').textContent='Media preview';
+ $('storageFields').replaceChildren();storageContext=null;
+ $('sessionControls').hidden=true;$('signIn').disabled=false;
+ $('loginStatus').textContent=message;report('');
+}
+async function restoreSession(){
+ if(sessionRestoring)return;
+ sessionRestoring=true;$('signIn').disabled=true;
+ try{
+  const state=await api('/session/status');
+  if(!state.signed)return;
+  accountId=state.account.account;
+  $('sessionControls').hidden=false;$('idleMinutes').value=state.timeout;
+  const list=await api('/login/servers',{account:accountId});
+  resources=list;refreshServers();
+  $('loginStatus').textContent='Signed in as '+state.account.name+' — '+list.length+' server(s) available.';
+ }catch(e){$('loginStatus').textContent=e.message;}
+ finally{sessionRestoring=false;$('signIn').disabled=!!accountId;}
+}
+async function signOut(){
+ const button=$('signOut');button.disabled=true;
+ try{
+  await api('/logout',{});
+  // The server invalidates the old session cookie and CSRF token.
+  if($('mediaModal').open)$('mediaModal').close();
+  window.location.reload();
+ }catch(e){$('loginStatus').textContent=e.message;}
+ finally{button.disabled=false;}
+}
+function saveSessionSettings(){task(async()=>{
+ const timeout=Number($('idleMinutes').value);
+ if(!Number.isInteger(timeout)||timeout<1||timeout>1440)throw Error('Enter 1–1440 minutes');
+ await api('/session/settings',{timeout});
+ $('loginStatus').textContent='Idle timeout set to '+timeout+' minutes.';
+})}
+async function noteActivity(){
+ if(!accountId||document.hidden||Date.now()-lastActivitySent<10000)return;
+ lastActivitySent=Date.now();
+ try{await api('/session/activity',{});}catch(e){}
+}
+for(const event of ['pointerdown','keydown','wheel','touchstart'])document.addEventListener(event,noteActivity,{passive:true});
+setInterval(async()=>{
+ if(!accountId||sessionCheckBusy)return;
+ sessionCheckBusy=true;
+ try{
+  const state=await api('/session/status');
+  if(!state.signed)resetSession('Plex session expired. Please sign in again.');
+  else $('signOut').disabled=state.running||state.busy;
+ }catch(e){}finally{sessionCheckBusy=false;}
+},5000);
+restoreSession();
 </script></body></html>

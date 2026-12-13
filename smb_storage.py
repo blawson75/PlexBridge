@@ -14,6 +14,39 @@ def relative_path(path, prefix):
         raise ValueError('Invalid SMB media path')
     return parts
 
+def discover_mappings(host, prefix, samples, username, password):
+    """Try bounded library-path suffixes; verify every candidate against known files."""
+    import smbclient
+    import time
+    if not samples: return []
+    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9.\-]{0,252}',host): return []
+    parts=[p for p in prefix.replace('\\','/').strip('/').split('/')
+           if p and p not in ('.','..') and not any(c in p for c in '\\/:*?"<>|\x00') and not p.endswith((' ','.'))]
+    # The share name may be any directory component (e.g. volume1/Movies).
+    # Plex paths alone cannot expose arbitrary SMB aliases.
+    paths=[(parts[i],'/'.join(parts[i+1:])) for i in range(len(parts)-1,max(-1,len(parts)-9),-1)]
+    cache={}
+    found=[]
+    deadline=time.monotonic()+25
+    try:
+        smbclient.register_session(host,username=username or None,password=password or None,
+                                   connection_cache=cache,connection_timeout=5,require_signing=True)
+        for share,folder in paths:
+            if time.monotonic()>deadline: break
+            root='\\\\'+host+'\\'+share+('\\'+folder.replace('/','\\') if folder else '')
+            try:
+                if all(smbclient.stat(ntpath.join(root,*relative_path(f['plex_path'],prefix)),
+                                      connection_cache=cache).st_size==f['size'] for f in samples):
+                    found.append({'host':host,'share':share,'folder':folder})
+            except Exception:
+                continue
+    except Exception:
+        pass
+    finally:
+        try: smbclient.reset_connection_cache(connection_cache=cache)
+        except Exception: pass
+    return found
+
 class Destination:
     def __init__(self, host, share, folder, username, password):
         import smbclient

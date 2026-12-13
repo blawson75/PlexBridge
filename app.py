@@ -16,6 +16,7 @@ import ipaddress
 from urllib.parse import urlsplit
 SMB_DESTINATIONS={}
 SMB_SOURCES={}
+COMPARISONS={}
 LOGIN=LoginRegistry()
 SESSION_LOCK=threading.RLock()
 LAST_ACTIVE={}; SESSION_TIMEOUT={}; ACTIVE_REQUESTS={}; STREAMS={}
@@ -61,16 +62,19 @@ def library_items(section):
     if section.type=='movie': return section.all()
     raise ValueError('Choose a movie or music library')
 
-def inventory(s,library):
-    section=connect(s).library.section(library)
+def inventory(s,library,section=None,progress=None):
+    section=section if section is not None else connect(s).library.section(library)
     rows=[]
-    for m in library_items(section):
+    items=library_items(section)
+    if progress: progress(0,len(items))
+    for m in items:
         files=[]
         for media in m.media:
             for part in media.parts:
                 p=mapped(part.file,s) if s.get('root') else None
                 files.append({'part_id':str(part.id), 'plex_path':part.file, 'duration':getattr(part,'duration',None) or getattr(media,'duration',None), 'filename':str(part.file or '').replace('\\','/').rsplit('/',1)[-1],'path':str(p) if p else None,'size':(p.stat().st_size if p.is_file() else None) if p else getattr(part,'size',None),'resolution':getattr(media,'videoResolution',None),'codec':getattr(media,'videoCodec',None),'audio':getattr(media,'audioCodec',None),'bitrate':getattr(media,'bitrate',None),'container':getattr(media,'container',None),'width':getattr(media,'width',None),'height':getattr(media,'height',None),'sample_rate':next((getattr(st,'samplingRate',None) for st in getattr(part,'streams',[]) if getattr(st,'streamType',None)==2),None),'bit_depth':next((getattr(st,'bitDepth',None) for st in getattr(part,'streams',[]) if getattr(st,'streamType',None)==2),None)})
         rows.append({'key':str(m.ratingKey),'title':m.title,'kind':{'artist':'track','photo':'photo'}.get(section.type,'movie'),'date_taken':str(getattr(m,'originallyAvailableAt',None) or ''),'artist':getattr(m,'originalTitle',None) or getattr(m,'grandparentTitle',''),'album_artist':getattr(m,'grandparentTitle',''),'album':getattr(m,'parentTitle',''),'track':getattr(m,'index',None),'disc':getattr(m,'parentIndex',None),'year':getattr(m,'year',None),'edition':getattr(m,'editionTitle',None) or '', 'ids':sorted(g.id for g in (getattr(m,'guids',None) or [])), 'files':files,'collections':sorted(c.tag for c in (getattr(m,'collections',None) or [])),'summary':getattr(m,'summary',None) or '', 'watched':bool(getattr(m,'viewCount',0)), 'added':m.addedAt.isoformat() if getattr(m,'addedAt',None) else None})
+        if progress and (len(rows)%25==0 or len(rows)==len(items)): progress(len(rows),len(items))
     return rows
 
 def matches(a,b):
@@ -103,10 +107,24 @@ def source_candidates(row, exact=False):
     existing={k for f in b['files'] if (k:=signature(f)) is not None}
     return [i for i,f in enumerate(a['files']) if signature(f) is None or signature(f) not in existing]
 
-def compare(a,b):
+def match_index_keys(item):
+    kind=item.get('kind','movie')
+    if kind=='photo': return [('photo',f['sha256']) for f in item['files'] if f.get('sha256')]
+    if kind=='track':
+        fields=('artist','album_artist','album','title','disc','track','year')
+        return [('track',)+tuple(str(item.get(k) or '').strip().casefold() for k in fields)]
+    edition=item['edition'].casefold()
+    return [('title',edition,item['title'].casefold(),item['year'])]+[('id',edition,g) for g in item['ids']]
+
+def compare(a,b,progress=None):
     result=[]; used=set()
-    for x in a:
-        candidates=[y for y in b if matches(x,y)]
+    index={}
+    for j,y in enumerate(b):
+        for key in match_index_keys(y): index.setdefault(key,[]).append(j)
+    for i,x in enumerate(a):
+        possible=set()
+        for key in match_index_keys(x): possible.update(index.get(key,()))
+        candidates=[b[j] for j in sorted(possible) if matches(x,b[j])]
         if len(candidates)>1: status='Ambiguous'; y=None; used.update(z['key'] for z in candidates)
         elif not candidates: status='Source only'; y=None
         else:
@@ -117,6 +135,7 @@ def compare(a,b):
             elif x['collections']!=y['collections'] or x['summary']!=y['summary'] or x.get('watched')!=y.get('watched') or x.get('added')!=y.get('added'): status='Metadata differs'
             else: status='Probable match'
         result.append({'a':x,'b':y,'status':status})
+        if progress and ((i+1)%25==0 or i+1==len(a)): progress(i+1,len(a))
     result.extend({'a':None,'b':y,'status':'Destination only'} for y in b if y['key'] not in used)
     return result
 
@@ -149,6 +168,7 @@ def clear_owner(owner):
         if j['q']['a'] in owned or j['q']['b'] in owned: JOBS.pop(key,None)
     for key in owned: SERVERS.pop(key,None)
     LAST_ACTIVE.pop(owner,None); SESSION_TIMEOUT.pop(owner,None)
+    for key in [k for k in COMPARISONS if k[0]==owner]: COMPARISONS.pop(key,None)
     callbacks=list(STREAMS.pop(owner,{}).values())
     for key,config in list(SMB_DESTINATIONS.items()):
         if key[0]==owner:
@@ -292,23 +312,34 @@ def storage_detect():
 @app.post('/server')
 def add():
     raise ValueError('Manual token registration is disabled. Sign in with Plex and choose an owned server.')
-@app.post('/compare')
-def comparison():
-    q=request.json
-    if running_transfer(session.get('owner')): raise ValueError('Wait for the active transfer to finish before comparing')
+def compare_request(q,owner,progress):
+    if running_transfer(owner): raise ValueError('Wait for the active transfer to finish before comparing')
     if SERVERS[q['a']]['connection'].machineIdentifier == SERVERS[q['b']]['connection'].machineIdentifier: raise ValueError('Choose two different Plex servers')
     sa,sb=SERVERS[q['a']],SERVERS[q['b']]
-    if any(s['owner']!=session.get('owner') for s in (sa,sb)): abort(403)
-    if connect(sa).library.section(q['al']).type!=connect(sb).library.section(q['bl']).type: raise ValueError('Choose libraries of the same media type')
-    a=inventory(SERVERS[q['a']],q['al']); b=inventory(SERVERS[q['b']],q['bl']);
-    if connect(sa).library.section(q['al']).type=='photo':
+    if any(s['owner']!=owner for s in (sa,sb)): abort(403)
+    progress('Verifying Plex server ownership')
+    from concurrent.futures import ThreadPoolExecutor
+    def load(side,server,library):
+        progress('Reading library metadata',side,0,None)
+        section=connect(server).library.section(library)
+        items=inventory(server,library,section,lambda done,total: progress('Reading library metadata',side,done,total))
+        return section.type,items
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        fa=pool.submit(load,'a',sa,q['al'])
+        fb=pool.submit(load,'b',sb,q['bl'])
+        ta,a=fa.result(); tb,b=fb.result()
+    if ta!=tb: raise ValueError('Choose libraries of the same media type')
+    if ta=='photo':
+        progress('Verifying photo checksums')
         if not q.get('exact'): raise ValueError('Photo comparison requires exact checksums and mounted storage on both servers')
         for item in a+b:
             for f in item['files']:
                 if not f.get('path') or not Path(f['path']).is_file(): raise ValueError('Photo comparison requires accessible original files')
                 f['sha256']=digest(Path(f['path']))
-    rows=compare(a,b)
+    progress('Matching library entries',None,0,len(a))
+    rows=compare(a,b,lambda done,total: progress('Matching library entries',None,done,total))
     if q.get('exact'):
+        progress('Verifying original file checksums')
         if not all(SERVERS[q[k]].get('root') for k in ('a','b')): raise ValueError('Configure storage on both servers for exact checksums')
         for r in rows:
             if r['a'] and r['b'] and r['status']!='Unavailable file':
@@ -321,7 +352,41 @@ def comparison():
                     sa=sorted((p.name[len(f.stem):],digest(p)) for f in af for p in subtitles(f)); sb=sorted((p.name[len(f.stem):],digest(p)) for f in bf for p in subtitles(f))
                     r['status']='Subtitle differences' if sa!=sb else ('Metadata differs' if r['a']['collections']!=r['b']['collections'] or r['a']['summary']!=r['b']['summary'] or r['a'].get('watched')!=r['b'].get('watched') or r['a'].get('added')!=r['b'].get('added') else 'Identical')
     for r in rows: r['source_candidates']=source_candidates(r,bool(q.get('exact')))
+    progress('Preparing comparison results')
     key=secrets.token_hex(12); PLANS[key]=(q,rows); return jsonify(id=key,rows=rows,counts={'a':len(a),'b':len(b)})
+@app.get('/compare/status/<key>')
+def comparison_status(key):
+    with LOCK:
+        state=COMPARISONS.get((session.get('owner'),key))
+        return jsonify(state if state is not None else {'phase':'Starting comparison','libraries':{}})
+
+@app.post('/compare/cancel')
+def comparison_cancel():
+    key=(session.get('owner'),str(request.json.get('progress_id','')))
+    with LOCK:
+        if key in COMPARISONS: COMPARISONS[key]['cancelled']=True
+    return jsonify(ok=True)
+
+@app.post('/compare')
+def comparison():
+    q=request.json; owner=session.get('owner')
+    token=str(q.get('progress_id',''))
+    if not re.fullmatch(r'[a-f0-9]{32}',token): token=secrets.token_hex(16)
+    key=(owner,token)
+    with LOCK:
+        if any(k[0]==owner for k in COMPARISONS): raise ValueError('A comparison is already running')
+        COMPARISONS[key]={'phase':'Starting comparison','libraries':{},'done':None,'total':None,'cancelled':False}
+    def progress(phase,side=None,done=None,total=None):
+        with LOCK:
+            state=COMPARISONS[key]
+            if state['cancelled']: raise ValueError('Comparison cancelled')
+            state['phase']=phase
+            if side: state['libraries'][side]={'done':done,'total':total}
+            else: state.update(done=done,total=total)
+    try: return compare_request(q,owner,progress)
+    finally:
+        with LOCK: COMPARISONS.pop(key,None)
+
 def local_preview(p, part, server, mode, audio_only, offset=0):
     """Pipe authenticated Plex bytes to FFmpeg; never put the Plex token in argv."""
     binary=shutil.which('ffmpeg')

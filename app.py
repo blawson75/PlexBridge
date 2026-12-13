@@ -48,7 +48,7 @@ def inventory(s,library):
         for media in m.media:
             for part in media.parts:
                 p=mapped(part.file,s) if s.get('root') else None
-                files.append({'path':str(p) if p else None,'size':(p.stat().st_size if p.is_file() else None) if p else getattr(part,'size',None),'resolution':media.videoResolution,'codec':media.videoCodec,'audio':media.audioCodec})
+                files.append({'filename':str(part.file or '').replace('\\','/').rsplit('/',1)[-1],'path':str(p) if p else None,'size':(p.stat().st_size if p.is_file() else None) if p else getattr(part,'size',None),'resolution':media.videoResolution,'codec':media.videoCodec,'audio':media.audioCodec})
         rows.append({'key':str(m.ratingKey),'title':m.title,'year':m.year,'edition':getattr(m,'editionTitle',None) or '', 'ids':sorted(g.id for g in m.guids), 'files':files,'collections':sorted(c.tag for c in m.collections),'summary':m.summary or '', 'watched':bool(m.viewCount), 'added':m.addedAt.isoformat() if m.addedAt else None})
     return rows
 

@@ -23,10 +23,17 @@ button:disabled {
 @keyframes discovery-spin {
     to { transform: rotate(360deg); }
 }
+dialog::backdrop{background:rgba(0,0,0,.72)}
 </style></head><body><h1>PlexBridge <small>0.2.0-dev</small></h1><div id="operationStatus" role="status" aria-live="polite"></div><p>Compare, copy and reconcile movie libraries without deleting source media.</p><section><h2>1 · Plex account</h2><p>Sign in using your Plex account. Only servers you own can be used.</p>
 <button id="signIn" onclick="signIn()">Sign in with Plex</button>
 <span id="loginStatus" role="status" aria-live="polite"></span>
-<a id="loginLink" hidden target="_blank" rel="noopener noreferrer">Open Plex sign-in</a>
+<dialog id="loginModal" aria-labelledby="loginTitle" style="background:#242a32;color:#eee;border:1px solid #626c79;border-radius:12px;padding:28px;max-width:440px;width:85%">
+<h2 id="loginTitle">Sign in to Plex</h2>
+<p><span class="discovery-spinner" aria-hidden="true"></span> <span id="modalStatus" role="status" aria-live="polite">Preparing secure sign-in...</span></p>
+<p><small>Enter your credentials only on the official Plex website.</small></p>
+<a id="loginLink" hidden target="_blank" rel="noopener noreferrer" style="color:#e5a00d">Open Plex sign-in manually</a>
+<p><button id="cancelLogin" type="button" onclick="cancelSignIn()">Cancel sign-in</button></p>
+</dialog>
 </section><section><h2>2 · Compare libraries</h2><label>Source <select id="a" onchange="chooseServer('a')"></select><select id="al" onchange="invalidate()"></select></label><label>Destination <select id="b" onchange="chooseServer('b')"></select><select id="bl" onchange="invalidate()"></select></label><button onclick="swap()">Swap direction</button><label><input type=checkbox id="exact">Exact checksums (requires mounted storage)</label><button onclick="compare()">Compare</button><br><select id="filter" onchange="draw()"><option>Differences</option><option>All</option><option>Source only</option><option>Destination only</option><option>Different files</option><option>Subtitle differences</option><option>Metadata differs</option><option>Identical</option><option>Probable match</option><option>Ambiguous</option><option>Unavailable file</option></select><input id="search" placeholder="Search titles" oninput="draw()"><button onclick="selectVisible()">Select displayed</button><button onclick="chosen.clear();draw()">Clear selection</button><table><thead><tr><th></th><th>Movie</th><th>Source</th><th>Destination</th><th>Status</th></tr></thead><tbody id="rows"></tbody></table><button onclick="preview()">Preview file transfer</button><div id="storagePanel" hidden><h3>Media storage required</h3><p>Choose a matching mounted folder for each selected library. Compare again after configuring storage.</p><div id="storageFields"></div><button onclick="configureStorage()">Confirm storage folders</button><button onclick="$('storagePanel').hidden=true">Cancel</button></div><button onclick="syncCollections()">Merge selected collection memberships</button></section><section><h2>3 · Transfer preview / activity</h2><pre id="log"></pre><button id="execute" disabled onclick="run()">Approve and copy</button></section><script>
 const csrf={{csrf|tojson}}, $=id=>document.getElementById(id);let servers={},data=null,chosen=new Set(),visible=[],job=null;async function api(path,body){let r=await fetch(path,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-CSRF':csrf},body:JSON.stringify(body)});let x=await r.json();if(!r.ok)throw Error(x.error||r.status);return x}function report(x){$('log').textContent=typeof x==='string'?x:JSON.stringify(x,null,2)}let busyCount=0;
 async function task(fn){
@@ -36,31 +43,86 @@ async function task(fn){
  catch(e){report(e.message);$('operationStatus').textContent='Error: '+e.message;}
  finally{if(--busyCount===0)document.documentElement.classList.remove('busy');}
 }function opt(el,value,name){el.add(new Option(name,value))}let accountId=null;
+let loginAttempt=null;
+function closeLoginPopup(attempt){
+ try{if(attempt.popup&&!attempt.popup.closed)attempt.popup.close();}catch(e){}
+}
+function cancelSignIn(){
+ const attempt=loginAttempt;
+ if(!attempt||attempt.checking)return;
+ attempt.cancelled=true;
+ closeLoginPopup(attempt);
+ $('loginModal').close();
+ $('loginStatus').textContent='Sign-in cancelled.';
+ // Keep the button disabled until any in-flight request has finished.
+}
+$('loginModal').addEventListener('cancel',event=>{event.preventDefault();cancelSignIn();});
 async function signIn(){
  const button=$('signIn');if(button.disabled)return;
  button.disabled=true;
- const status=$('loginStatus'),link=$('loginLink');
- status.textContent='Requesting Plex sign-in...';
+ const status=$('loginStatus'),link=$('loginLink'),modal=$('loginModal'),message=$('modalStatus'),cancel=$('cancelLogin');
+ const attempt={cancelled:false,checking:false,popup:null};
+ loginAttempt=attempt;
+ link.hidden=true;link.removeAttribute('href');cancel.disabled=false;
+ status.textContent='Requesting Plex sign-in...';message.textContent='Preparing secure sign-in...';
+ // Open synchronously during the click; opening after a fetch is often blocked.
+ const width=560,height=700;
+ const left=Math.max(0,Math.round(window.screenX+(window.outerWidth-width)/2));
+ const top=Math.max(0,Math.round(window.screenY+(window.outerHeight-height)/2));
+ try{
+  attempt.popup=window.open('about:blank','PlexBridgeAuth','popup=yes,width='+width+',height='+height+',left='+left+',top='+top);
+  if(attempt.popup){
+   // Remove the external page's access to PlexBridge while retaining our window handle.
+   attempt.popup.opener=null;
+   attempt.popup.document.title='Plex sign-in';
+   attempt.popup.document.body.textContent='Connecting to Plex...';
+  }
+ }catch(e){closeLoginPopup(attempt);attempt.popup=null;}
+ modal.showModal();
  try{
   const p=await api('/login/start',{});
-  link.href=p.url;link.hidden=false;
-  status.textContent='Open Plex sign-in and complete authentication. Waiting for Plex...';
+  if(attempt.cancelled)return;
+  const url=new URL(p.url);
+  if(url.protocol!=='https:'||!(url.hostname==='plex.tv'||url.hostname.endsWith('.plex.tv')))throw Error('Unexpected Plex sign-in address');
+  link.href=url.href;link.hidden=false;
+  let opened=false;
+  try{
+   if(attempt.popup&&!attempt.popup.closed){
+    attempt.popup.location.replace(url.href);opened=true;
+    attempt.popup.focus();
+   }
+  }catch(e){closeLoginPopup(attempt);}
+  message.textContent=opened?'Waiting for authentication in the Plex popup...':'Popup unavailable. Use the manual sign-in link below.';
+  status.textContent='Waiting for Plex authentication...';
   const deadline=Date.now()+175000;
-  while(Date.now()<deadline){
+  while(Date.now()<deadline&&!attempt.cancelled){
    await new Promise(resolve=>setTimeout(resolve,2000));
-   const result=await api('/login/poll',{id:p.id});
+   if(attempt.cancelled)return;
+   // Avoid a cancellation race while the server is accepting a completed login.
+   attempt.checking=true;cancel.disabled=true;
+   let result;
+   try{result=await api('/login/poll',{id:p.id});}
+   finally{attempt.checking=false;cancel.disabled=false;}
    if(result.state==='connected'){
-    accountId=result.account;link.hidden=true;
+    accountId=result.account;
+    closeLoginPopup(attempt);
+    link.hidden=true;cancel.disabled=true;
+    message.textContent='Signed in. Loading Plex servers...';
     status.textContent='Signed in as '+result.name;
     const list=await api('/login/servers',{account:accountId});
-    resources=list; refreshServers();
+    resources=list;refreshServers();
     status.textContent+=' — '+list.length+' server(s) available.';
     return;
    }
+   if(result.state==='expired')throw Error('Sign-in expired. Try again.');
   }
-  throw Error('Sign-in expired. Try again.');
- }catch(e){status.textContent=e.message;link.hidden=true;}
- finally{button.disabled=!!accountId;}
+  if(!attempt.cancelled)throw Error('Sign-in expired. Try again.');
+ }catch(e){if(!attempt.cancelled)status.textContent=e.message;}
+ finally{
+  closeLoginPopup(attempt);link.hidden=true;
+  if(modal.open)modal.close();
+  loginAttempt=null;button.disabled=!!accountId;
+ }
 }
 let resources=[], resourceSelections={a:'',b:''}, selectionVersion={a:0,b:0};
 function invalidate(){

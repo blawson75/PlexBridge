@@ -166,7 +166,7 @@ dialog::backdrop{background:rgba(0,0,0,.72)}
  <div class="server-panel"><h3>Destination</h3><label for="b">Plex server</label><select id="b" onchange="chooseServer('b')"><option value="">Select server</option></select><label for="bl">Library</label><select id="bl" onchange="invalidate()"><option value="">Select library</option></select></div>
 </div>
 <div class="compare-actions"><label><input type="checkbox" id="exact">Exact checksums <small>(requires mounted storage)</small></label><div class="compare-action-buttons"><button id="compareButton" disabled onclick="compare()">Compare</button></div></div>
-<div id="resultFilters" class="compare-filters" hidden><select id="filter" onchange="resetPage()"><option>Differences</option><option>All</option><option value="Source only">Source only</option><option value="Destination only">Destination only</option><option>Different files</option><option>Multiple versions or files</option><option>Potential missing versions</option><option>Subtitle differences</option><option>Metadata differs</option><option>Identical</option><option>Probable match</option><option>Ambiguous</option><option>Unavailable file</option></select><input id="search" placeholder="Search titles or filenames" oninput="resetPage()"><button type="button" onclick="chosen.clear();filePicks.clear();draw()" title="Deselect every selected row and file across all pages">Deselect all</button></div><div class="results-toolbar"><span id="counts" role="status" aria-live="polite"></span><label id="pageSizeControl" hidden>Rows per page <select id="pageSize" onchange="resetPage()"><option>10</option><option selected>20</option><option>50</option><option>100</option><option value="all">ALL</option></select></label></div>
+<div id="resultFilters" class="compare-filters" hidden><select id="filter" onchange="resetPage()"><option value="Missing from Destination" selected>Missing from Destination</option><option>Differences</option><option>All</option><option value="Source only">Source only</option><option value="Destination only">Destination only</option><option>Different files</option><option>Multiple versions or files</option><option>Potential missing versions</option><option>Subtitle differences</option><option>Metadata differs</option><option>Identical</option><option>Probable match</option><option>Ambiguous</option><option>Unavailable file</option></select><input id="search" placeholder="Search titles or filenames" oninput="resetPage()"><button type="button" onclick="chosen.clear();filePicks.clear();draw()" title="Deselect every selected row and file across all pages">Deselect all</button></div><div class="results-toolbar"><span id="counts" role="status" aria-live="polite"></span><label id="pageSizeControl" hidden>Rows per page <select id="pageSize" onchange="resetPage()"><option>10</option><option selected>20</option><option>50</option><option>100</option><option value="all">ALL</option></select></label></div>
 <div class="results-scroll" id="resultsScroll" hidden tabindex="0" aria-label="Scrollable movie comparison"><table><thead><tr><th scope="col"><button onclick="sortBy('selected')" aria-label="Sort by selection">Selected <span id="sort_selected"></span></button></th><th scope="col"><button onclick="sortBy('title')"><span id="titleHeading">Movie</span> <span id="sort_title"></span></button></th><th scope="col"><button onclick="sortBy('a')"><span id="sourceHeading">Source</span> <span id="sort_a"></span></button></th><th scope="col"><button onclick="sortBy('b')"><span id="destinationHeading">Destination</span> <span id="sort_b"></span></button></th><th scope="col"><button onclick="sortBy('status')">Status <span id="sort_status"></span></button></th></tr></thead><tbody id="rows"></tbody></table></div>
 <nav id="pagination" hidden class="pagination" aria-label="Comparison pages"></nav><button id="transferPreviewButton" hidden onclick="preview()">Preview file transfer</button><div id="storagePanel" hidden><h3>Media storage required</h3><p>Choose a matching mounted folder for each selected library. Compare again after configuring storage.</p><div id="storageFields"></div><button onclick="configureStorage()">Confirm storage folders</button><button onclick="$('storagePanel').hidden=true">Cancel</button></div><button id="collectionButton" hidden onclick="syncCollections()">Merge selected collection memberships</button></section><dialog id="mediaModal" aria-labelledby="mediaTitle" style="background:#242a32;color:#eee;border:1px solid #626c79;border-radius:12px;padding:20px;width:min(900px,90vw);max-height:90vh;overflow:auto">
 <div class="media-modal-heading"><h2 id="mediaTitle">Media preview</h2><button type="button" class="media-close-button" title="Close preview" aria-label="Close preview" onclick="document.getElementById('mediaModal').close()">×</button></div><img id="photoPlayer" alt="Photo preview" hidden style="max-width:100%;max-height:65vh;object-fit:contain"><div id="previewStage" class="preview-stage" tabindex="0" aria-label="Media player"><audio id="audioPlayer" preload="metadata" hidden></audio><video id="mediaPlayer" playsinline preload="metadata"></video><div id="audioBackdrop" hidden aria-hidden="true"><svg viewBox="0 0 24 24" width="64" height="64" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="2"/><path d="M12 5a7 7 0 0 0-7 7m7 7a7 7 0 0 0 7-7"/></svg></div><button id="centerPlay" type="button" onclick="togglePreviewPlayback()" aria-label="Play preview" title="Play preview">▶</button>
@@ -360,12 +360,20 @@ function libs(k){
  const el=$(k+'l');el.replaceChildren();
  (servers[k]?.libraries||[]).filter(n=>(servers[k]?.library_types?.[n]||'movie')===$('mediaType').value).forEach(n=>opt(el,n,n));
 }
-function swap(){
+async function swap(){
+ if(comparisonBusy||refreshingLibraries||transferBusy||swapBusy)return;
+ swapBusy=true;updateSwapState();
+ try{
+ const state=await api('/session/status');
+ if(state.running||state.busy||comparisonBusy||transferBusy)throw Error('Wait for active operations to finish before swapping');
+ if(!servers.a||!servers.b||!$('al').value||!$('bl').value)throw Error('Select both servers and libraries first');
  selectionVersion.a++;selectionVersion.b++;
  const al=$('al').value,bl=$('bl').value;
  [resourceSelections.a,resourceSelections.b]=[resourceSelections.b,resourceSelections.a];
  [servers.a,servers.b]=[servers.b,servers.a];
  refreshServers();libs('a');libs('b');$('al').value=bl;$('bl').value=al;invalidate();
+ $('filter').value='Missing from Destination';compare();
+ }catch(e){report(e.message);}finally{swapBusy=false;updateSwapState();}
 }
 let storageContext=null;
 async function requestStorage(){
@@ -396,7 +404,8 @@ function configureStorage(){task(async()=>{
 })}
 function storageReady(){return servers.a?.storage&&servers.b?.storage;}
 const filePicks=new Map();
-let comparisonStatus=null, comparisonTimer=null, comparisonBusy=false;
+let comparisonStatus=null, comparisonTimer=null, comparisonBusy=false, transferBusy=false, swapBusy=false, remoteTransferBusy=false;
+function updateSwapState(){$('swapDirection').disabled=comparisonBusy||transferBusy||swapBusy||remoteTransferBusy||refreshingLibraries;}
 const comparisonMessages=[
  'Comparing files…',
  'Churning the electrons…',
@@ -429,8 +438,8 @@ function startComparisonStatus(exact){
  },3500);
 }
 function compare(){
- if(comparisonBusy||refreshingLibraries||resources.length<2)return;
- comparisonBusy=true;$('compareButton').disabled=true;
+ if(comparisonBusy||refreshingLibraries||transferBusy||remoteTransferBusy||resources.length<2)return;
+ comparisonBusy=true;$('compareButton').disabled=true;updateSwapState();
  task(async()=>{
   try{
    if(!servers.a||!servers.b||!$('al').value||!$('bl').value)throw Error('Select two servers and libraries');
@@ -446,7 +455,7 @@ function compare(){
     throw e;
    }
   }finally{
-   stopComparisonStatus();comparisonBusy=false;$('compareButton').disabled=resources.length<2;
+   stopComparisonStatus();comparisonBusy=false;$('compareButton').disabled=resources.length<2;updateSwapState();
   }
  });
 }
@@ -466,6 +475,9 @@ function versionHint(f,other){
  if(other.files.some(g=>g.size===f.size&&resolutionKey(g)===resolution&&g.codec===f.codec&&g.audio===f.audio))return 'Possible matching file';
  return 'Possible additional file/version';
 }
+function sourceCandidates(r){return r.source_candidates||[];}
+function directional(r){return !!r.a&&sourceCandidates(r).length>0;}
+function defaultFiles(r){return $('filter').value==='Missing from Destination'?sourceCandidates(r):(r.a?.files||[]).map((_,i)=>i);}
 function multipleFiles(r){return [r.a,r.b].some(m=>m&&m.files.length>1);}
 function missingVersions(r){return !!(r.a&&r.b&&r.a.files.some(f=>versionHint(f,r.b)==='Resolution not on other server'||versionHint(f,r.b)==='Possible additional file/version')||r.a&&r.b&&r.b.files.some(f=>versionHint(f,r.a)==='Resolution not on other server'||versionHint(f,r.a)==='Possible additional file/version'));}
 function statusText(r){
@@ -501,7 +513,7 @@ function draw(){
  }
  if(!hasRows){if(comparisonStatus)paintComparisonStatus();else $('counts').textContent=data?'No media was returned by the comparison.':'';return;}
  const rows=data.rows,filter=$('filter').value,query=$('search').value.toLowerCase();
- const filtered=rows.map((r,i)=>({r,i})).filter(({r})=>[movieTitle(r),...([r.a,r.b].filter(Boolean).flatMap(m=>[m.title,...m.files.map(f=>f.filename||'')]))].some(v=>v.toLowerCase().includes(query))&&(filter==='All'||filter===r.status||filter==='Multiple versions or files'&&multipleFiles(r)||filter==='Potential missing versions'&&missingVersions(r)||filter==='Differences'&&(!['Identical','Probable match'].includes(r.status)||missingVersions(r))));
+ const filtered=rows.map((r,i)=>({r,i})).filter(({r})=>[movieTitle(r),...([r.a,r.b].filter(Boolean).flatMap(m=>[m.title,...m.files.map(f=>f.filename||'')]))].some(v=>v.toLowerCase().includes(query))&&(filter==='All'||filter==='Missing from Destination'&&directional(r)||filter===r.status||filter==='Multiple versions or files'&&multipleFiles(r)||filter==='Potential missing versions'&&missingVersions(r)||filter==='Differences'&&(!['Identical','Probable match'].includes(r.status)||missingVersions(r))));
  filtered.sort((x,y)=>{
   const a=sortValue(x.r,x.i),b=sortValue(y.r,y.i);
   return sortDirection*(typeof a==='number'?a-b:collator.compare(a,b))||x.i-y.i;
@@ -513,15 +525,16 @@ function draw(){
  // Counts reflect compared rows, which can include ambiguous matches; count server records independently when supplied by backend.
  const ac=data.counts?.a,bc=data.counts?.b;
  const totals=ac!=null&&bc!=null?serverName('a')+': '+fmt(ac)+' '+($('mediaType').value==='artist'?'tracks':$('mediaType').value==='photo'?'photos':'movies')+' | '+serverName('b')+': '+fmt(bc)+' '+($('mediaType').value==='artist'?'tracks':$('mediaType').value==='photo'?'photos':'movies')+' | ':'';
- $('counts').textContent=totals+'Total comparison rows: '+fmt(rows.length)+' | Multiple files: '+fmt(rows.filter(multipleFiles).length)+' | Potential missing versions: '+fmt(rows.filter(missingVersions).length)+' | Showing '+(filtered.length?fmt(start+1)+'–'+fmt(end):'0')+' of '+fmt(filtered.length)+' | Selected: '+fmt(chosen.size);
+ $('counts').textContent=totals+'Total comparison rows: '+fmt(rows.length)+' | Missing from destination: '+fmt(rows.filter(directional).length)+' | Multiple files: '+fmt(rows.filter(multipleFiles).length)+' | Potential missing versions: '+fmt(rows.filter(missingVersions).length)+' | Showing '+(filtered.length?fmt(start+1)+'–'+fmt(end):'0')+' of '+fmt(filtered.length)+' | Selected: '+fmt(chosen.size);
  for(const {r,i} of filtered.slice(start,end)){
   visible.push(i);
   const tr=el.insertRow(),c=document.createElement('input');
   c.type='checkbox';c.checked=chosen.has(i);c.setAttribute('aria-label','Select '+movieTitle(r));
-  c.onchange=()=>{filePicks.delete(i);if(c.checked)chosen.add(i);else chosen.delete(i);draw();};
+  c.onchange=()=>{filePicks.delete(i);if(c.checked){chosen.add(i);filePicks.set(i,new Set(defaultFiles(r)));}else chosen.delete(i);draw();};
   const selectCell=tr.insertCell();selectCell.append(c);
   const picked=filePicks.get(i);
   c.indeterminate=chosen.has(i)&&!!picked&&picked.size<(r.a?.files.length||0);
+  c.disabled=!r.a||!r.a.files.length;
   if(r.a?.files.length>1){
    const versions=document.createElement('details');versions.style.marginTop='5px';
    const summary=document.createElement('summary');summary.textContent='Files ('+(chosen.has(i)?(picked?.size??r.a.files.length):0)+'/'+r.a.files.length+')';versions.append(summary);
@@ -530,7 +543,7 @@ function draw(){
     const label=document.createElement('label');label.style.display='block';label.style.fontSize='11px';label.style.overflowWrap='anywhere';
     const pick=document.createElement('input');pick.type='checkbox';pick.checked=chosen.has(i)&&(!picked||picked.has(fileIndex));pick.setAttribute('aria-label','Transfer '+f.filename);pick.title='Select this file for transfer';
     pick.onchange=()=>{const set=new Set(filePicks.get(i)|| (chosen.has(i)?r.a.files.map((_,n)=>n):[]));if(pick.checked)set.add(fileIndex);else set.delete(fileIndex);filePicks.set(i,set);if(set.size)chosen.add(i);else chosen.delete(i);draw();};
-    label.append(pick,document.createTextNode(' '+(f.resolution?f.resolution+' — ':'')+(f.filename||'File '+(fileIndex+1))));versions.append(label);
+    label.append(pick,document.createTextNode(' '+(f.resolution?f.resolution+' — ':'')+(f.filename||'File '+(fileIndex+1))+(sourceCandidates(r).includes(fileIndex)?' · Missing / review':' · Present / probable match')));versions.append(label);
    }
    selectCell.append(versions);
   }
@@ -707,8 +720,8 @@ for(const id of ['mediaPlayer','audioPlayer']){
 $('photoPlayer').addEventListener('load',()=>{$('mediaMessage').textContent='Original photo loaded.';});
 $('photoPlayer').addEventListener('error',()=>{if(photoPreview&&mediaBase)$('mediaMessage').textContent='Image format unavailable in this browser.';});
 $('mediaModal').addEventListener('close',()=>{clearTimeout(controlTimer);$('previewStage').classList.remove('controls-idle');if(document.fullscreenElement===$('previewStage'))document.exitFullscreen().catch(()=>{});mediaBase=null;mediaFile=null;playbackModes=[];previewReady=false;previewResume=false;previewOffset=0;pendingDirectSeek=null;previewDragging=false;$('photoPlayer').removeAttribute('src');for(const id of ['mediaPlayer','audioPlayer']){const player=$(id);player.pause();player.removeAttribute('src');player.load();}});
-function selectVisible(){visible.forEach(i=>{chosen.add(i);filePicks.delete(i);});draw();}
-function preview(){task(async()=>{if(!data||!chosen.size)throw Error('Select movies first');if(!storageReady()){await requestStorage();return;}$('execute').disabled=true;report('Checking destination files…');job=await api('/preview',{id:data.id,indices:[...chosen],files:Object.fromEntries([...chosen].map(i=>[i,[...(filePicks.get(i)||new Set((data.rows[i].a?.files||[]).map((_,n)=>n)))]]))});report(job);$('execute').disabled=false})}function run(){task(async()=>{if(!confirm('Copy the files listed in this preview? No overwrites.'))return;$('execute').disabled=true;await api('/run',{id:job.id});let timer=setInterval(async()=>{try{let j=await api('/job/'+job.id);report(j);if(j.state!=='running')clearInterval(timer)}catch(e){clearInterval(timer);report(e.message)}},1000)})}function syncCollections(){task(async()=>{if($('mediaType').value!=='movie')throw Error('Collection migration is currently supported for movies only');if(!data||!chosen.size)throw Error('Select movies first');if(!confirm('Merge collection memberships for selected movies on destination?'))return;report(await api('/collections',{id:data.id,indices:[...chosen]}))})}
+function selectVisible(){visible.forEach(i=>{const files=defaultFiles(data.rows[i]);if(files.length){chosen.add(i);filePicks.set(i,new Set(files));}});draw();}
+function preview(){task(async()=>{if(!data||!chosen.size)throw Error('Select movies first');if(!storageReady()){await requestStorage();return;}$('execute').disabled=true;report('Checking destination files…');job=await api('/preview',{id:data.id,indices:[...chosen],files:Object.fromEntries([...chosen].map(i=>[i,[...(filePicks.get(i)||new Set((data.rows[i].a?.files||[]).map((_,n)=>n)))]]))});report(job);$('execute').disabled=false})}function run(){task(async()=>{if(transferBusy||swapBusy||comparisonBusy||!job)return;if(!confirm('Copy the files listed in this preview? No overwrites.'))return;const id=job.id;transferBusy=true;updateSwapState();$('execute').disabled=true;try{await api('/run',{id});}catch(e){transferBusy=false;updateSwapState();throw e;}let timer=setInterval(async()=>{try{let j=await api('/job/'+id);report(j);if(j.state!=='running'){clearInterval(timer);transferBusy=false;updateSwapState();}}catch(e){clearInterval(timer);transferBusy=false;updateSwapState();report(e.message)}},1000)})}function syncCollections(){task(async()=>{if($('mediaType').value!=='movie')throw Error('Collection migration is currently supported for movies only');if(!data||!chosen.size)throw Error('Select movies first');if(!confirm('Merge collection memberships for selected movies on destination?'))return;report(await api('/collections',{id:data.id,indices:[...chosen]}))})}
 let sessionCheckBusy=false,lastActivitySent=0,sessionRestoring=false;
 function resetSession(message){
  if($('mediaModal').open)$('mediaModal').close();
@@ -762,7 +775,7 @@ setInterval(async()=>{
  try{
   const state=await api('/session/status');
   if(!state.signed)resetSession('Plex session expired. Please sign in again.');
-  else $('signOut').disabled=state.running||state.busy;
+  else {$('signOut').disabled=state.running||state.busy;remoteTransferBusy=!!state.running;updateSwapState();}
  }catch(e){}finally{sessionCheckBusy=false;}
 },5000);
 restoreSession();

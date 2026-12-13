@@ -61,6 +61,16 @@ class LoginRegistry:
         return (getattr(resource, "owned", None) is True
                 and "server" in (resource.provides or "").split(","))
 
+    def account_info(self, owner):
+        with self.lock:
+            return next(({'account': key, 'name': account.username} for key, (who, account) in self.accounts.items() if who == owner), None)
+
+    def logout(self, owner):
+        with self.lock:
+            for registry in (self.pending, self.accounts, self.resources):
+                for key in [k for k, v in registry.items() if v[0] == owner]:
+                    registry.pop(key, None)
+
     def owns_session(self, owner):
         return any(entry[0] == owner for entry in self.accounts.values())
 

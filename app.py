@@ -80,6 +80,24 @@ def matches(a,b):
     if a['edition'].casefold()!=b['edition'].casefold(): return False
     if a['ids'] and b['ids']: return bool(set(a['ids'])&set(b['ids']))
     return a['title'].casefold()==b['title'].casefold() and a['year']==b['year']
+def source_candidates(row, exact=False):
+    """Original source file indices needing transfer review; hashes take precedence."""
+    a,b=row.get('a'),row.get('b')
+    if not a: return []
+    if row['status'] in ('Ambiguous','Unavailable file'): return list(range(len(a['files'])))
+    if not b: return list(range(len(a['files'])))
+    def signature(f):
+        if exact: return ('sha256',f['sha256']) if f.get('sha256') else None
+        if f.get('size') is None: return None
+        if a.get('kind')=='track':
+            if not f.get('audio'): return None
+        elif not f.get('resolution') or not f.get('codec'): return None
+        resolution=str(f.get('resolution') or '').lower()
+        resolution={'4k':'2160','uhd':'2160','2160p':'2160','1080p':'1080','720p':'720','480p':'480'}.get(resolution,resolution)
+        return (f['size'],resolution,str(f.get('codec')),str(f.get('audio')),str(f.get('bitrate')),str(f.get('sample_rate')),str(f.get('bit_depth')))
+    existing={k for f in b['files'] if (k:=signature(f)) is not None}
+    return [i for i,f in enumerate(a['files']) if signature(f) is None or signature(f) not in existing]
+
 def compare(a,b):
     result=[]; used=set()
     for x in a:
@@ -265,6 +283,7 @@ def add():
 @app.post('/compare')
 def comparison():
     q=request.json
+    if running_transfer(session.get('owner')): raise ValueError('Wait for the active transfer to finish before comparing')
     if SERVERS[q['a']]['connection'].machineIdentifier == SERVERS[q['b']]['connection'].machineIdentifier: raise ValueError('Choose two different Plex servers')
     sa,sb=SERVERS[q['a']],SERVERS[q['b']]
     if any(s['owner']!=session.get('owner') for s in (sa,sb)): abort(403)
@@ -282,11 +301,14 @@ def comparison():
         for r in rows:
             if r['a'] and r['b'] and r['status']!='Unavailable file':
                 af=[Path(f['path']) for f in r['a']['files']]; bf=[Path(f['path']) for f in r['b']['files']]
-                same=sorted(digest(p) for p in af)==sorted(digest(p) for p in bf)
+                for f,p in zip(r['a']['files']+r['b']['files'],af+bf):
+                    if not f.get('sha256'): f['sha256']=digest(p)
+                same=sorted(f['sha256'] for f in r['a']['files'])==sorted(f['sha256'] for f in r['b']['files'])
                 if not same: r['status']='Different files'
                 else:
                     sa=sorted((p.name[len(f.stem):],digest(p)) for f in af for p in subtitles(f)); sb=sorted((p.name[len(f.stem):],digest(p)) for f in bf for p in subtitles(f))
                     r['status']='Subtitle differences' if sa!=sb else ('Metadata differs' if r['a']['collections']!=r['b']['collections'] or r['a']['summary']!=r['b']['summary'] or r['a'].get('watched')!=r['b'].get('watched') or r['a'].get('added')!=r['b'].get('added') else 'Identical')
+    for r in rows: r['source_candidates']=source_candidates(r,bool(q.get('exact')))
     key=secrets.token_hex(12); PLANS[key]=(q,rows); return jsonify(id=key,rows=rows,counts={'a':len(a),'b':len(b)})
 def local_preview(p, part, server, mode, audio_only, offset=0):
     """Pipe authenticated Plex bytes to FFmpeg; never put the Plex token in argv."""

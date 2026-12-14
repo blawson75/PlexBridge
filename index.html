@@ -549,6 +549,17 @@ function smbWizardPage(step){
  $('smbConnect').disabled=smbWorking||step===4;
  $('smbConnect').textContent=step===1?'Next':step===2?'Find my movie folder':step===3?'Verify and preview':'Verifying…';
  $('smbMounted').disabled=smbWorking;$('smbSkipSource').disabled=smbWorking;$('smbTestLogin').disabled=smbWorking;
+ if(step===2&&!smbWorking){
+  const epoch=smbWizardEpoch;
+  requestAnimationFrame(()=>{
+   if(epoch!==smbWizardEpoch||!$('smbDialog').open||smbStep!==2||smbWorking)return;
+   const field=$('smbDiscoveryHost').value.trim()?($('smbUser').value.trim()?$('smbPassword'):$('smbUser')):$('smbDiscoveryHost');
+   // Keep an actively edited credential field focused.
+   if(document.activeElement===$('smbUser')||document.activeElement===$('smbPassword'))return;
+   field.focus();
+   field.scrollIntoView({block:'nearest',inline:'nearest'});
+  });
+ }
 }
 function closeSmbWizard(){smbWizardEpoch++;smbDialogPlan=null;$('smbPassword').value='';$('smbDialog').close();}
 function openSmbDialog(side='b'){

@@ -1076,7 +1076,7 @@ def run():
         except Exception: failed=True; progress['scan']='request failed'; job['log'].append('Plex scan request failed')
         progress['phase']='completed with issues' if failed else 'completed'
         job['finished']=time.time()
-        job['state']='completed with issues' if failed else 'completed; wait for Plex scan before collections'
+        job['state']='completed with issues' if failed else 'completed'
     threading.Thread(target=worker,daemon=True).start(); return jsonify(ok=True)
 @app.get('/job/<key>')
 def job(key):

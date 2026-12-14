@@ -251,7 +251,32 @@ dialog::backdrop{background:rgba(0,0,0,.72)}
 <p id="transferReconcile" role="status"></p><button type="button" id="transferMore" hidden onclick="transferMore()">Transfer more?</button><button type="button" onclick="$('transferMonitor').close()">Minimize / close</button>
 </dialog>
 <section id="transferSection" hidden><h2>3 · Transfer preview / activity</h2><pre id="log"></pre><button id="execute" disabled onclick="run()">Approve and copy</button></section><script>
-const csrf={{csrf|tojson}}, $=id=>document.getElementById(id);let servers={},data=null,chosen=new Set(),visible=[],job=null;async function api(path,body){let r=await fetch(path,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-CSRF':csrf},body:JSON.stringify(body)});let x=await r.json();if(r.status===401&&accountId){resetSession('Plex session expired. Please sign in again.');}if(!r.ok)throw Error(x.error||r.status);return x}function report(x){$('log').textContent=typeof x==='string'?x:JSON.stringify(x,null,2)}let busyCount=0;
+const csrf={{csrf|tojson}}, $=id=>document.getElementById(id);let servers={},data=null,chosen=new Set(),visible=[],job=null;async function api(path,body){let r=await fetch(path,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-CSRF':csrf},body:JSON.stringify(body)});let x=await r.json();if(r.status===401&&accountId){resetSession('Plex session expired. Please sign in again.');}if(!r.ok)throw Error(x.error||r.status);return x}function report(x){
+ const el=$('log');
+ if(typeof x==='string'){el.textContent=x;return;}
+ if(x?.ops){
+  const count=x.ops.length+x.ops.reduce((n,op)=>n+(op.subtitles||[]).length,0);
+  const lines=['Transfer preview — '+count+' file(s)'];
+  for(const op of x.ops){
+   lines.push('',op.action.toUpperCase()+': '+op.dst);
+   if(op.size!=null)lines.push('  Size: '+formatBytes(op.size));
+   for(const sub of op.subtitles||[])lines.push('  Subtitle: '+sub.dst+(sub.size!=null?' ('+formatBytes(sub.size)+')':' (size determined at download)'));
+  }
+  if(x.warnings?.length)lines.push('','Warnings:',...x.warnings.map(w=>'• '+w));
+  el.textContent=lines.join('\n');return;
+ }
+ if(x?.progress){
+  const p=x.progress;
+  const lines=[x.state==='running'?'Transfer in progress — '+p.phase:x.state,
+   'Files: '+p.total+' total · '+p.copied+' copied · '+p.skipped+' skipped · '+p.failed+' failed',
+   'External subtitles: '+(p.subtitle_copied||0)+' copied · '+(p.subtitle_failed||0)+' failed',
+   'Destination scan: '+p.scan];
+  if(p.current)lines.push('Current: '+p.current);
+  if(x.log?.length)lines.push('','Activity:',...x.log);
+  el.textContent=lines.join('\n');return;
+ }
+ el.textContent=JSON.stringify(x,null,2);
+}let busyCount=0;
 async function task(fn){
  busyCount++;document.documentElement.classList.add('busy');
  $('operationStatus').textContent='Working...';
@@ -956,10 +981,10 @@ function renderTransfer(j){
  setTransferBar('transferFileBar',p.bytes,p.size);
  $('transferFileText').textContent=p.current?formatBytes(p.bytes)+' / '+formatBytes(p.size):'';
  const processed=(p.finished_bytes||0)+(p.bytes||0);
- setTransferBar('transferTotalBar',processed,p.total_bytes);
- $('transferTotalText').textContent=formatBytes(processed)+' / '+formatBytes(p.total_bytes)+' processed (includes completed skips or failures)';
- $('transferRate').textContent=running&&p.speed>0?formatBytes(p.speed)+'/s · estimated remaining copy time: '+formatETA(p.total_bytes==null?NaN:Math.max(0,p.total_bytes-processed)/p.speed):'Copy speed and ETA available while writing data.';
- $('transferCounts').textContent='Files: '+(p.copied||0)+' copied · '+(p.skipped||0)+' identical/skipped · '+(p.failed||0)+' failed · '+Math.max(0,(p.total||0)-(p.copied||0)-(p.skipped||0)-(p.failed||0))+' remaining';
+ setTransferBar('transferTotalBar',processed,p.unknown_sizes?null:p.total_bytes);
+ $('transferTotalText').textContent=formatBytes(processed)+' / '+formatBytes(p.total_bytes)+' known bytes processed'+(p.unknown_sizes?' · '+p.unknown_sizes+' file(s) with unknown size':'')+' (includes completed skips or failures)';
+ $('transferRate').textContent=running&&p.speed>0?formatBytes(p.speed)+'/s · estimated remaining copy time: '+formatETA(p.total_bytes==null||p.unknown_sizes?NaN:Math.max(0,p.total_bytes-processed)/p.speed):'Copy speed and ETA available while writing data.';
+ $('transferCounts').textContent='Files: '+(p.total||0)+' total'+(p.media_total!=null?' ('+p.media_total+' media, '+p.subtitle_total+' sidecars/subtitles)':'')+' · '+(p.copied||0)+' copied · '+(p.skipped||0)+' identical/skipped · '+(p.failed||0)+' failed · '+Math.max(0,(p.total||0)-(p.copied||0)-(p.skipped||0)-(p.failed||0))+' remaining';
  $('transferSubs').textContent='External subtitles: '+(p.subtitle_copied||0)+' copied · '+(p.subtitle_skipped||0)+' identical · '+(p.subtitle_failed||0)+' failed';
  $('transferScan').textContent='Destination library scan: '+(p.scan||'not requested');
  $('transferDetails').textContent=(j.log||[]).join('\n');

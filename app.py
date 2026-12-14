@@ -103,23 +103,53 @@ def matches(a,b):
     if a['edition'].casefold()!=b['edition'].casefold(): return False
     if a['ids'] and b['ids']: return bool(set(a['ids'])&set(b['ids']))
     return a['title'].casefold()==b['title'].casefold() and a['year']==b['year']
+def normalized_attribute(f,key):
+    value=str(f.get(key) or '').strip().casefold()
+    if key=='resolution':
+        return {'4k':'2160','uhd':'2160','2160p':'2160','1080p':'1080','720p':'720','480p':'480'}.get(value,value)
+    if key in ('codec','audio'):
+        return {'avc':'h264','avc1':'h264','h.264':'h264','h.265':'hevc','h265':'hevc','hev1':'hevc','hvc1':'hevc','aac-lc':'aac'}.get(value,value)
+    return value
+
+def file_evidence(a,b):
+    if a.get('sha256') and b.get('sha256'):
+        return ('Identical' if a['sha256']==b['sha256'] else 'Different files',[])
+    if a.get('size') is None or b.get('size') is None: return 'Unavailable file',[]
+    if a['size']!=b['size']: return 'Different files',['size']
+    differences=[k for k in ('resolution','codec','audio','bitrate','sample_rate','bit_depth','width','height')
+                 if normalized_attribute(a,k) and normalized_attribute(b,k) and normalized_attribute(a,k)!=normalized_attribute(b,k)]
+    return ('Needs verification' if differences else 'Probable match',differences)
+
+def media_evidence(a,b):
+    # Match versions one-to-one, preferring checksum evidence over metadata.
+    remaining=list(range(len(b)))
+    pairs=[]; details=[]
+    priority={'Identical':0,'Probable match':1,'Needs verification':2}
+    for i,f in enumerate(a):
+        options=[]
+        for j in remaining:
+            status,fields=file_evidence(f,b[j])
+            if status in priority: options.append((priority[status],j,status,fields))
+        if not options: continue
+        _,j,status,fields=min(options)
+        remaining.remove(j);pairs.append((i,j,status))
+        if fields: details.append({'source':i,'destination':j,'fields':fields})
+    unmatched=[i for i in range(len(a)) if i not in {p[0] for p in pairs}]
+    if unmatched or remaining:
+        status='Unavailable file' if any(f.get('size') is None for f in a+b) else 'Different files'
+    elif any(p[2]=='Needs verification' for p in pairs): status='Needs verification'
+    elif pairs and all(p[2]=='Identical' for p in pairs): status='Identical'
+    else: status='Probable match'
+    return status,unmatched,details
+
 def source_candidates(row, exact=False):
-    """Original source file indices needing transfer review; hashes take precedence."""
     a,b=row.get('a'),row.get('b')
     if not a: return []
-    if row['status'] in ('Ambiguous','Unavailable file'): return list(range(len(a['files'])))
-    if not b: return list(range(len(a['files'])))
-    def signature(f):
-        if exact: return ('sha256',f['sha256']) if f.get('sha256') else None
-        if f.get('size') is None: return None
-        if a.get('kind')=='track':
-            if not f.get('audio'): return None
-        elif not f.get('resolution') or not f.get('codec'): return None
-        resolution=str(f.get('resolution') or '').lower()
-        resolution={'4k':'2160','uhd':'2160','2160p':'2160','1080p':'1080','720p':'720','480p':'480'}.get(resolution,resolution)
-        return (f['size'],resolution,str(f.get('codec')),str(f.get('audio')),str(f.get('bitrate')),str(f.get('sample_rate')),str(f.get('bit_depth')))
-    existing={k for f in b['files'] if (k:=signature(f)) is not None}
-    return [i for i,f in enumerate(a['files']) if signature(f) is None or signature(f) not in existing]
+    if not b or row['status'] in ('Ambiguous','Unavailable file'): return list(range(len(a['files'])))
+    if exact:
+        existing={f['sha256'] for f in b['files'] if f.get('sha256')}
+        return [i for i,f in enumerate(a['files']) if not f.get('sha256') or f['sha256'] not in existing]
+    return media_evidence(a['files'],b['files'])[1]
 
 def match_index_keys(item):
     kind=item.get('kind','movie')
@@ -143,12 +173,11 @@ def compare(a,b,progress=None):
         elif not candidates: status='Source only'; y=None
         else:
             y=candidates[0]; used.add(y['key'])
-            if any(f['size'] is None for f in x['files']+y['files']): status='Unavailable file'
-            elif sorted((f['size'],str(f['resolution']),str(f['codec']),str(f.get('audio')),str(f.get('bitrate')),str(f.get('sample_rate')),str(f.get('bit_depth'))) for f in x['files'])!=sorted((f['size'],str(f['resolution']),str(f['codec']),str(f.get('audio')),str(f.get('bitrate')),str(f.get('sample_rate')),str(f.get('bit_depth'))) for f in y['files']): status='Different files'
-            elif all(f.get('path') for f in x['files']+y['files']) and sorted((p.name[len(Path(f['path']).stem):],p.stat().st_size) for f in x['files'] for p in subtitles(Path(f['path'])))!=sorted((p.name[len(Path(f['path']).stem):],p.stat().st_size) for f in y['files'] for p in subtitles(Path(f['path']))): status='Subtitle differences'
-            elif x['collections']!=y['collections'] or x['summary']!=y['summary'] or x.get('watched')!=y.get('watched') or x.get('added')!=y.get('added'): status='Metadata differs'
-            else: status='Probable match'
-        result.append({'a':x,'b':y,'status':status})
+            status,_,details=media_evidence(x['files'],y['files'])
+            if status in ('Probable match','Identical'):
+                if all(f.get('path') for f in x['files']+y['files']) and sorted((p.name[len(Path(f['path']).stem):],p.stat().st_size) for f in x['files'] for p in subtitles(Path(f['path'])))!=sorted((p.name[len(Path(f['path']).stem):],p.stat().st_size) for f in y['files'] for p in subtitles(Path(f['path']))): status='Subtitle differences'
+                elif x['collections']!=y['collections'] or x['summary']!=y['summary'] or x.get('watched')!=y.get('watched') or x.get('added')!=y.get('added'): status='Metadata differs'
+        result.append({'a':x,'b':y,'status':status,'file_differences':details if y else []})
         if progress and ((i+1)%25==0 or i+1==len(a)): progress(i+1,len(a))
     result.extend({'a':None,'b':y,'status':'Destination only'} for y in b if y['key'] not in used)
     return result
@@ -633,6 +662,40 @@ def plan_owned(plan):
     if any(s['owner']!=session.get('owner') for s in (src,dst)): abort(403)
     return q,rows,src,dst
 
+@app.post('/compare/verify')
+def verify_comparison_row():
+    q,rows,src,dst=plan_owned(request.json['id'])
+    owner=session.get('owner')
+    i=request.json.get('index')
+    if type(i) is not int or not 0<=i<len(rows): raise ValueError('Invalid comparison row')
+    row=rows[i]
+    if not row['a'] or not row['b']: raise ValueError('Select a matched row')
+    key=(owner,'verify')
+    with LOCK:
+        if running_transfer(owner) or any(k[0]==owner for k in COMPARISONS): raise ValueError('Wait for active operations')
+        COMPARISONS[key]=True
+    try:
+        # Read originals through Plex, without writing files or requiring SMB.
+        fresh=[]
+        for side,server in (('a',src),('b',dst)):
+            item=dict(row[side],files=[dict(f) for f in row[side]['files']])
+            for f in item['files']:
+                h=hashlib.sha256();count=0
+                op={'rating_key':item['key'],'part_id':f['part_id'],'src':f['plex_path']}
+                for chunk in original_stream(server,op):
+                    h.update(chunk);count+=len(chunk)
+                if count!=f['size']: raise ValueError('Original file size changed; compare again')
+                f['sha256']=h.hexdigest()
+            fresh.append(item)
+        updated=compare([fresh[0]],[fresh[1]])[0]
+        updated['source_candidates']=source_candidates(updated,True)
+        updated['media_verified']=bool(fresh[0]['files'] and sorted(f['sha256'] for f in fresh[0]['files'])==sorted(f['sha256'] for f in fresh[1]['files']))
+        annotate_subtitles(updated)
+        rows[i]=updated
+        return jsonify(index=i,row=updated)
+    finally:
+        with LOCK: COMPARISONS.pop(key,None)
+
 def smb_key(owner,q):
     return owner,q['b'],q['bl']
 
@@ -777,7 +840,7 @@ def annotate_subtitles(row):
     row['subtitle_differences']=False
     if not a or not b or a.get('kind')!='movie' or row['status']=='Ambiguous': return
     def signature(f):
-        return tuple(f.get(k) for k in ('size','resolution','codec','audio'))
+        return (f.get('size'),normalized_attribute(f,'resolution'),normalized_attribute(f,'codec'),normalized_attribute(f,'audio'))
     def keys(f):
         return {s['suffix'] for s in f['external_subtitles']}
     for i,f in enumerate(a['files']):

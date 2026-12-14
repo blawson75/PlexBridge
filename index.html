@@ -245,7 +245,7 @@ dialog::backdrop{background:rgba(0,0,0,.72)}
 <label for="transferHistorySelect">Transfer history (current session)</label><select id="transferHistorySelect" style="width:100%"></select>
 <p id="transferState" role="status" aria-live="polite"></p><p id="transferCurrent" style="overflow-wrap:anywhere"></p>
 <label for="transferFileBar">Current file</label><progress id="transferFileBar" style="width:100%"></progress><p id="transferFileText"></p>
-<label for="transferTotalBar">Overall work processed</label><progress id="transferTotalBar" style="width:100%"></progress><p id="transferTotalText"></p>
+<div id="transferOverall"><label for="transferTotalBar">Overall work processed</label><progress id="transferTotalBar" style="width:100%"></progress><p id="transferTotalText"></p></div>
 <p id="transferRate"></p><p id="transferCounts"></p><p id="transferSubs"></p><p id="transferScan"></p>
 <details><summary>Transfer log</summary><pre id="transferDetails" style="max-height:220px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere"></pre></details>
 <p id="transferReconcile" role="status"></p><button type="button" id="transferMore" hidden onclick="transferMore()">Transfer more?</button><button type="button" onclick="$('transferMonitor').close()">Minimize / close</button>
@@ -1004,6 +1004,7 @@ function setTransferBar(id,value,max,complete=false){
 function renderTransfer(j){
  $('transferMore').hidden=j.state==='running'||j.state==='preview';
  const p=j.progress||{},running=j.state==='running';
+ $('transferOverall').hidden=Number(p.total||0)<=1;
  $('transferState').textContent=running?'In progress — '+(p.phase||'starting'):j.state;
  $('transferCurrent').textContent=p.current?'File '+p.index+' of '+p.total+': '+p.current:'';
  const finished=(p.copied||0)+(p.skipped||0)+(p.failed||0);

@@ -188,8 +188,8 @@ dialog::backdrop{background:rgba(0,0,0,.72)}
  <button id="refreshLibraries" class="secondary-action" type="button" onclick="reloadLibraries()" title="Refresh Plex servers and libraries without signing in again">↻ Refresh servers</button>
 </div>
 <p id="serverRequirement" role="status" aria-live="polite" hidden style="color:#ffc44d;margin:8px 0 16px"></p><div class="server-panels">
- <div class="server-panel"><h3>Source</h3><label for="a">Plex server</label><select id="a" onchange="chooseServer('a')"><option value="">Select server</option></select><label for="al">Library</label><select id="al" onchange="invalidate()"><option value="">Select library</option></select></div>
- <div class="server-panel"><h3>Destination</h3><label for="b">Plex server</label><select id="b" onchange="chooseServer('b')"><option value="">Select server</option></select><label for="bl">Library</label><select id="bl" onchange="invalidate()"><option value="">Select library</option></select></div>
+ <div class="server-panel"><h3>Source</h3><label for="a">Plex server</label><select id="a" onchange="chooseServer('a')"><option value="">Select server</option></select><label for="al">Library</label><select id="al" onchange="libraryChanged()"><option value="">Select library</option></select></div>
+ <div class="server-panel"><h3>Destination</h3><label for="b">Plex server</label><select id="b" onchange="chooseServer('b')"><option value="">Select server</option></select><label for="bl">Library</label><select id="bl" onchange="libraryChanged()"><option value="">Select library</option></select></div>
 </div>
 <div class="compare-actions"><label><input type="checkbox" id="exact">Exact checksums <small>(requires mounted storage)</small></label><div class="compare-action-buttons"><button id="compareButton" disabled onclick="compare()">Compare</button></div></div>
 <div id="resultFilters" class="compare-filters" hidden><select id="filter" onchange="resetPage()"><option value="Missing from Destination" selected>Missing from Destination</option><option>Differences</option><option>All</option><option value="Source only">Source only</option><option value="Destination only">Destination only</option><option>Different files</option><option>Multiple versions or files</option><option>Potential missing versions</option><option>Subtitle differences</option><option>Missing external subtitles</option><option>External subtitles reported</option><option>Subtitle information unavailable</option><option>Metadata differs</option><option>Identical</option><option>Probable match</option><option>Ambiguous</option><option>Unavailable file</option></select><input id="search" placeholder="Search titles or filenames" oninput="resetPage()"><button type="button" onclick="chosen.clear();filePicks.clear();draw()" title="Deselect every selected row and file across all pages">Deselect all</button></div><div class="results-toolbar"><span id="counts" role="status" aria-live="polite"></span><label id="pageSizeControl" hidden>Rows per page <select id="pageSize" onchange="resetPage()"><option>10</option><option selected>20</option><option>50</option><option>100</option><option value="all">ALL</option></select></label></div>
@@ -367,6 +367,18 @@ async function signIn(){
  }
 }
 let resources=[], resourceSelections={a:'',b:''}, selectionVersion={a:0,b:0};
+let firstComparisonStarted=false,firstComparisonTimer=null;
+function maybeFirstComparison(){
+ clearTimeout(firstComparisonTimer);
+ if(firstComparisonStarted)return;
+ firstComparisonTimer=setTimeout(()=>{
+  if(firstComparisonStarted||!accountId||comparisonBusy||refreshingLibraries||transferBusy||remoteTransferBusy||swapBusy||sessionRestoring)return;
+  if(!servers.a||!servers.b||!resourceSelections.a||!resourceSelections.b||resourceSelections.a===resourceSelections.b||!$('al').value||!$('bl').value)return;
+  if($('exact').checked&&!storageReady())return;
+  compare();
+ },250);
+}
+function libraryChanged(){invalidate();maybeFirstComparison();}
 function invalidate(){
  clearTimeout(reconcileTimer);reconciliation.clear();
  stopComparisonStatus();
@@ -437,7 +449,7 @@ async function reloadLibraries(){
   }
   refreshServers();draw();report(resources.length>=2?'Servers and libraries refreshed. Compare again when ready.':'Server discovery refreshed.');
  }catch(e){report(e.message);}
- finally{refreshingLibraries=false;button.disabled=false;}
+ finally{refreshingLibraries=false;button.disabled=false;maybeFirstComparison();}
 }
 function chooseServer(k){task(async()=>{
  const resource=$(k).value,version=++selectionVersion[k];
@@ -446,7 +458,7 @@ function chooseServer(k){task(async()=>{
  if(!resource)return;
  const s=await withLoadingMessage($('counts'),['Loading '+serverName(k)+' libraries…','Asking Plex where you hid all your media…','Gathering your libraries…'],()=>api('/login/register',{resource}));
  if(version!==selectionVersion[k])return;
- servers[k]=s;libs(k);
+ servers[k]=s;libs(k);maybeFirstComparison();
 })}
 function selectMedia(type){if($('mediaType').value===type)return;$('mediaType').value=type;for(const button of document.querySelectorAll('[data-media]'))button.setAttribute('aria-pressed',String(button.dataset.media===type));changeMediaType();}
 function changeMediaType(){libs('a');libs('b');const type=$('mediaType').value;$('titleHeading').textContent=type==='artist'?'Artist / Track':type==='photo'?'Photo':'Movie';$('exact').checked=type==='photo'||$('exact').checked;$('exact').disabled=type==='photo';invalidate();}
@@ -678,6 +690,7 @@ function compare(){
    if(!servers.a||!servers.b||!$('al').value||!$('bl').value)throw Error('Select two servers and libraries');
    if($('exact').checked&&!storageReady()){await requestStorage();return;}
    const ids=[servers.a.id,servers.b.id],al=$('al').value,bl=$('bl').value,exact=$('exact').checked;
+   firstComparisonStarted=true;clearTimeout(firstComparisonTimer);
    invalidate();startComparisonStatus(exact);report('Comparing…');
    try{
     const result=await api('/compare',{a:ids[0],b:ids[1],al,bl,exact});
@@ -1109,6 +1122,7 @@ function run(){task(async()=>{
 function syncCollections(){task(async()=>{if($('mediaType').value!=='movie')throw Error('Collection migration is currently supported for movies only');if(!data||!chosen.size)throw Error('Select movies first');if(!confirm('Merge collection memberships for selected movies on destination?'))return;report(await api('/collections',{id:data.id,indices:[...chosen]}))})}
 let sessionCheckBusy=false,lastActivitySent=0,sessionRestoring=false;
 function resetSession(message){
+ firstComparisonStarted=false;clearTimeout(firstComparisonTimer);
  clearTimeout(reconcileTimer);reconciliation.clear();
  transferGeneration++;activeTransfer=null;monitoredTransfer=null;transferBusy=false;if(transferPollTimer!==null)clearInterval(transferPollTimer);transferPollTimer=null;$('transferMonitorButton').hidden=true;if($('transferMonitor').open)$('transferMonitor').close();
  smbConnections.clear();smbSourceConnections.clear();smbSubtitleSkips.clear();smbVerifiedHosts.clear();if($('smbDialog').open)$('smbDialog').close();

@@ -903,7 +903,9 @@ def run():
         job['state']='running'
         job['started']=time.time()
         job['outcomes']={}
-        job['progress']={'phase':'verifying server ownership','index':0,'total':len(job['ops']),'current':'','bytes':0,'size':None,'finished_bytes':0,'total_bytes':None,'copied':0,'skipped':0,'failed':0,'subtitle_copied':0,'subtitle_skipped':0,'subtitle_failed':0,'scan':'not requested','speed':0}
+        subtitle_total=sum(len(op.get('subtitles',[]))+int(bool(op.get('sidecar'))) for op in job['ops'])
+        file_total=len(job['ops'])+sum(len(op.get('subtitles',[])) for op in job['ops'])
+        job['progress']={'media_total':file_total-subtitle_total,'subtitle_total':subtitle_total,'unknown_sizes':0,'phase':'verifying server ownership','index':0,'total':file_total,'current':'','bytes':0,'size':None,'finished_bytes':0,'total_bytes':None,'copied':0,'skipped':0,'failed':0,'subtitle_copied':0,'subtitle_skipped':0,'subtitle_failed':0,'scan':'not requested','speed':0}
     def worker():
         import ntpath
         progress=job['progress']
@@ -911,7 +913,17 @@ def run():
         for op in job['ops']:
             try: sizes.append(op['size'] if 'size' in op else Path(op['src']).stat().st_size)
             except OSError: sizes.append(None)
-        progress['total_bytes']=sum(sizes) if all(v is not None for v in sizes) else None
+        subtitle_sizes=[sub.get('size') for op in job['ops'] for sub in op.get('subtitles',[])]
+        progress['unknown_sizes']=sum(v is None for v in sizes+subtitle_sizes)
+        progress['total_bytes']=sum(v or 0 for v in sizes+subtitle_sizes)
+        file_number=0
+        def finish_file(size):
+            progress.update(finished_bytes=progress['finished_bytes']+(size or 0),bytes=0,speed=0)
+        def begin_file(name,size,phase='preparing file'):
+            nonlocal file_number,copy_started,last_update
+            file_number+=1;copy_started=time.monotonic();last_update=0
+            progress.update(index=file_number,current=ntpath.basename(name),phase=phase,bytes=0,size=size,speed=0)
+            job['log'].append('Starting: '+name)
         last_update=0
         copy_started=time.monotonic()
         def update(phase,size):
@@ -927,36 +939,51 @@ def run():
             job['log'].append('Server ownership verification failed'); progress['phase']='failed'; job['finished']=time.time(); job['state']='failed'; return
         failed=False
         for index,op in enumerate(job['ops']):
-            copy_started=time.monotonic(); last_update=0
-            progress.update(index=index+1,current=ntpath.basename(op['dst']),phase='preparing file',bytes=0,size=sizes[index],speed=0)
+            begin_file(op['dst'],sizes[index])
+            actual=op['dst']
+            media_ok=False
+            sidecar=bool(op.get('sidecar'))
             try:
-                actual=op['dst']
                 if op['action']=='conflict': raise ValueError('Conflict not overwritten')
                 if job.get('smb'):
                     destination=job['smb']['destination']
                     result,actual=destination.publish(op['dst'],original_stream(SERVERS[job['q']['a']],op),op['size'],progress=update)
-                    progress.update(bytes=sizes[index],phase='processing subtitles',speed=0)
-                    for sub in op.get('subtitles',[]):
-                        try:
-                            target=ntpath.splitext(actual)[0]+sub['suffix']
-                            if sub.get('stream_key'):
-                                raw=plex_subtitle_bytes(SERVERS[job['q']['a']],op,sub)
-                                outcome=destination.publish(target,iter((raw,)),len(raw),sidecar=True)
-                            else:
-                                outcome=destination.publish(target,job['smb_source']['source'].read_chunks(sub['src']),sub['size'],sidecar=True)
-                            progress['subtitle_copied' if outcome=='copied' else 'subtitle_skipped']+=1
-                            job['log'].append(outcome+': '+target)
-                        except Exception as e:
-                            failed=True; progress['subtitle_failed']+=1; job['log'].append('Subtitle transfer failed ('+type(e).__name__+'): '+sub['dst'])
                 else: result=copy_verified(Path(op['src']),Path(op['dst']),update)
                 job['outcomes'][index]={'result':result,'actual':str(actual)}
                 progress['copied' if result=='copied' else 'skipped']+=1
-                job['log'].append(result+': '+op['dst'])
+                if sidecar: progress['subtitle_copied' if result=='copied' else 'subtitle_skipped']+=1
+                job['log'].append(result+': '+str(actual))
+                media_ok=True
             except Exception as e:
                 job['outcomes'][index]={'result':'failed'}
-                failed=True; progress['failed']+=1; job['log'].append(type(e).__name__+': '+op['dst'])
-            progress['finished_bytes']+=sizes[index] or 0
-            progress.update(bytes=0,speed=0)
+                failed=True;progress['failed']+=1
+                if sidecar: progress['subtitle_failed']+=1
+                job['log'].append(type(e).__name__+': '+op['dst'])
+            finish_file(sizes[index])
+            for sub in op.get('subtitles',[]):
+                target=ntpath.splitext(actual)[0]+sub['suffix']
+                size=sub.get('size')
+                begin_file(target,size,'preparing subtitle')
+                try:
+                    if not media_ok: raise ValueError('Parent movie transfer failed')
+                    if sub.get('stream_key'):
+                        update('downloading subtitle',0)
+                        raw=plex_subtitle_bytes(SERVERS[job['q']['a']],op,sub)
+                        if size is None:
+                            progress['total_bytes']+=len(raw)
+                            progress['unknown_sizes']-=1
+                        else: progress['total_bytes']+=len(raw)-size
+                        size=len(raw);progress['size']=size
+                        outcome=destination.publish(target,iter((raw,)),size,sidecar=True,progress=update)
+                    else:
+                        outcome=destination.publish(target,job['smb_source']['source'].read_chunks(sub['src']),size,sidecar=True,progress=update)
+                    progress['copied' if outcome=='copied' else 'skipped']+=1
+                    progress['subtitle_copied' if outcome=='copied' else 'subtitle_skipped']+=1
+                    job['log'].append(outcome+': '+target)
+                except Exception as e:
+                    failed=True;progress['failed']+=1;progress['subtitle_failed']+=1
+                    job['log'].append('Subtitle transfer failed ('+type(e).__name__+'): '+target)
+                finish_file(size)
         progress.update(phase='requesting Plex library scan',scan='requesting',current='')
         try:
             connect(SERVERS[job['q']['b']]).library.section(job['q']['bl']).update()

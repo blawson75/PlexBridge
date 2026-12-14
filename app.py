@@ -83,6 +83,9 @@ def inventory(s,library,section=None,progress=None,items=None):
             for part in media.parts:
                 p=mapped(part.file,s) if s.get('root') else None
                 files.append({'part_id':str(part.id), 'plex_path':part.file, 'duration':getattr(part,'duration',None) or getattr(media,'duration',None), 'filename':str(part.file or '').replace('\\','/').rsplit('/',1)[-1],'path':str(p) if p else None,'size':(p.stat().st_size if p.is_file() else None) if p else getattr(part,'size',None),'resolution':getattr(media,'videoResolution',None),'codec':getattr(media,'videoCodec',None),'audio':getattr(media,'audioCodec',None),'bitrate':getattr(media,'bitrate',None),'container':getattr(media,'container',None),'width':getattr(media,'width',None),'height':getattr(media,'height',None),'sample_rate':next((getattr(st,'samplingRate',None) for st in getattr(part,'streams',[]) if getattr(st,'streamType',None)==2),None),'bit_depth':next((getattr(st,'bitDepth',None) for st in getattr(part,'streams',[]) if getattr(st,'streamType',None)==2),None)})
+                if section.type=='movie':
+                    raw=getattr(part,'_data',None)
+                    files[-1]['external_subtitles']=plex_subtitle_candidates(part) if raw is not None and raw.findall('Stream') else None
         rows.append({'key':str(m.ratingKey),'title':m.title,'kind':{'artist':'track','photo':'photo'}.get(section.type,'movie'),'date_taken':str(getattr(m,'originallyAvailableAt',None) or ''),'artist':getattr(m,'originalTitle',None) or getattr(m,'grandparentTitle',''),'album_artist':getattr(m,'grandparentTitle',''),'album':getattr(m,'parentTitle',''),'track':getattr(m,'index',None),'disc':getattr(m,'parentIndex',None),'year':getattr(m,'year',None),'edition':getattr(m,'editionTitle',None) or '', 'ids':sorted(g.id for g in (getattr(m,'guids',None) or [])), 'files':files,'collections':sorted(c.tag for c in (getattr(m,'collections',None) or [])),'summary':getattr(m,'summary',None) or '', 'watched':bool(getattr(m,'viewCount',0)), 'added':m.addedAt.isoformat() if getattr(m,'addedAt',None) else None})
         if progress and (len(rows)%25==0 or len(rows)==len(items)): progress(len(rows),len(items))
     app.logger.info('Comparison metadata extraction: %d entries in %.2fs',len(rows),time.monotonic()-started)
@@ -369,7 +372,9 @@ def compare_request(q,owner,progress):
                     r['status']='Subtitle differences' if sa!=sb else ('Metadata differs' if r['a']['collections']!=r['b']['collections'] or r['a']['summary']!=r['b']['summary'] or r['a'].get('watched')!=r['b'].get('watched') or r['a'].get('added')!=r['b'].get('added') else 'Identical')
         app.logger.info('Comparison exact checksum pass: %.2fs',time.monotonic()-started)
     started=time.monotonic()
-    for r in rows: r['source_candidates']=source_candidates(r,bool(q.get('exact')))
+    for r in rows:
+        r['source_candidates']=source_candidates(r,bool(q.get('exact')))
+        annotate_subtitles(r)
     progress('Preparing comparison results')
     key=secrets.token_hex(12); PLANS[key]=(q,rows)
     response=jsonify(id=key,rows=rows,counts={'a':len(a),'b':len(b)})
@@ -765,6 +770,23 @@ def original_stream(server,op):
         if response.status_code!=200: raise ValueError('Plex original download failed')
         yield from response.iter_content(chunk_size=1024*1024)
 
+def annotate_subtitles(row):
+    """Compare reported external SRT descriptors only, not subtitle contents."""
+    a,b=row.get('a'),row.get('b')
+    row['missing_subtitles']=[]
+    row['subtitle_differences']=False
+    if not a or not b or a.get('kind')!='movie' or row['status']=='Ambiguous': return
+    def signature(f):
+        return tuple(f.get(k) for k in ('size','resolution','codec','audio'))
+    def keys(f):
+        return {s['suffix'] for s in f['external_subtitles']}
+    for i,f in enumerate(a['files']):
+        matches_=[g for g in b['files'] if signature(f)==signature(g)]
+        if len(matches_)!=1 or f.get('external_subtitles') is None or matches_[0].get('external_subtitles') is None: continue
+        missing=keys(f)-keys(matches_[0])
+        if missing: row['missing_subtitles'].append({'file_index':i,'suffixes':sorted(missing)})
+        if keys(f)!=keys(matches_[0]): row['subtitle_differences']=True
+
 def plex_subtitle_candidates(part):
     """Only external SRT streams with a server-local download key."""
     results=[]
@@ -1049,6 +1071,7 @@ def reconcile_transfer():
                 pending+=1
                 fresh['status']='Awaiting Plex library scan' if fresh['status']!='Ambiguous' else 'Ambiguous'
             fresh['source_candidates']=sorted((set(fresh['source_candidates'])-confirmed)|waiting|retry)
+            annotate_subtitles(fresh)
             fresh['awaiting_scan']=sorted(waiting)
             rows[i]=fresh
             updates.append({'index':i,'row':fresh,'retry':sorted(retry),'confirmed':sorted(confirmed),'copied':sorted(successes)})

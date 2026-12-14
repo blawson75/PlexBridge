@@ -270,7 +270,8 @@ const csrf={{csrf|tojson}}, $=id=>document.getElementById(id);let servers={},dat
   const lines=[x.state==='running'?'Transfer in progress — '+p.phase:x.state,
    'Files: '+p.total+' total · '+p.copied+' copied · '+p.skipped+' skipped · '+p.failed+' failed',
    'External subtitles: '+(p.subtitle_copied||0)+' copied · '+(p.subtitle_failed||0)+' failed',
-   'Destination scan: '+p.scan];
+   ].filter(Boolean);
+  if(p.scan&&p.scan!=='not requested')lines.push('Destination scan: '+p.scan);
   if(p.current)lines.push('Current: '+p.current);
   if(x.log?.length)lines.push('','Activity:',...x.log);
   el.textContent=lines.join('\n');return;
@@ -991,7 +992,8 @@ function renderTransfer(j){
  $('transferRate').textContent=running&&p.speed>0?formatBytes(p.speed)+'/s · estimated remaining copy time (known bytes): '+formatETA(p.total_bytes==null?NaN:Math.max(0,p.total_bytes-processed)/p.speed):'Copy speed and ETA available while writing data.';
  $('transferCounts').textContent='Files: '+(p.total||0)+' total'+(p.media_total!=null?' ('+p.media_total+' media, '+p.subtitle_total+' sidecars/subtitles)':'')+' · '+(p.copied||0)+' copied · '+(p.skipped||0)+' identical/skipped · '+(p.failed||0)+' failed · '+Math.max(0,(p.total||0)-(p.copied||0)-(p.skipped||0)-(p.failed||0))+' remaining';
  $('transferSubs').textContent='External subtitles: '+(p.subtitle_copied||0)+' copied · '+(p.subtitle_skipped||0)+' identical · '+(p.subtitle_failed||0)+' failed';
- $('transferScan').textContent='Destination library scan: '+(p.scan||'not requested');
+ $('transferScan').hidden=!p.scan||p.scan==='not requested';
+ $('transferScan').textContent=$('transferScan').hidden?'':'Destination library scan: '+p.scan;
  $('transferDetails').textContent=(j.log||[]).join('\n');
 }
 async function refreshTransferredRows(id){

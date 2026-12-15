@@ -658,7 +658,7 @@ def media_preview(plan,row,side,file_index):
 
 def movie_metadata(item):
     added=getattr(item,'addedAt',None)
-    return {'added':int(added.timestamp()) if added is not None else None,'watched':bool(item.isWatched)}
+    return {'added':int(added.timestamp()) if added is not None else None,'watched':bool(getattr(item,'viewCount',0))}
 
 def sync_movie_metadata(source,destination):
     wanted=movie_metadata(source)
@@ -668,22 +668,31 @@ def sync_movie_metadata(source,destination):
         errors.append('Source date added unavailable')
     elif wanted['added']!=before['added']:
         try: destination.editAddedAt(wanted['added'],locked=True)
-        except Exception: errors.append('Date added edit failed')
+        except Exception as e: errors.append('Date added edit failed ('+type(e).__name__+')')
     if wanted['watched']!=before['watched']:
         try:
             if wanted['watched']: destination.markWatched()
             else: destination.markUnwatched()
-        except Exception: errors.append('Watched status edit failed')
-    destination.reload()
+        except Exception as e: errors.append('Watched status edit failed ('+type(e).__name__+')')
+    # Fetch a new object rather than trust cached attributes after mutation.
+    destination=destination._server.fetchItem(int(destination.ratingKey))
     actual=movie_metadata(destination)
     for field in ('added','watched'):
-        if actual[field]!=wanted[field]: errors.append(field+' verification mismatch')
+        if actual[field]!=wanted[field]: errors.append(field+' verification mismatch: expected '+str(wanted[field])+', got '+str(actual[field]))
     return errors
 
 def find_metadata_target(server,section,source_row,expected):
+    # Avoid exact title search and full inventory extraction: use Plex file parts
+    # to locate the transferred item even when Plex agents choose different titles.
     found=section.search(title=source_row['title'])
     candidates=inventory(server,section.title,section,items=found)
     matched=[m for m in candidates if matches(source_row,m)]
+    if not matched:
+        # Fallback: find by actual published filename and size, retaining identity checks.
+        for item in section.all():
+            if not any(ntpath.basename(str(part.file).replace('/','\\')).casefold()==ntpath.basename(path).casefold() and getattr(part,'size',None)==size for media in item.media for part in media.parts for path,size in expected): continue
+            candidate=inventory(server,section.title,section,items=[item])[0]
+            if matches(source_row,candidate): matched.append(candidate)
     if len(matched)!=1: return None
     candidate=matched[0]
     if not all(any(f['filename'].casefold()==ntpath.basename(path).casefold() and f['size']==size
@@ -756,6 +765,7 @@ def sync_selected_metadata():
                 live_b=inventory(dst,q['bl'],section,items=[target])[0]
                 if not matches(a,live_a) or not matches(a,live_b) or str(target.librarySectionID)!=str(section.key): raise ValueError('Movie identity changed')
                 errors=sync_movie_metadata(source,target)
+                target=dp.fetchItem(int(b['key']))
                 live_b=inventory(dst,q['bl'],section,items=[target])[0]
                 fresh=compare([live_a],[live_b])[0]
                 fresh['source_candidates']=source_candidates(fresh)

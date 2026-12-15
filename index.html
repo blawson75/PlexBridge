@@ -192,7 +192,7 @@ dialog::backdrop{background:rgba(0,0,0,.72)}
  <div class="server-panel"><h3>Destination</h3><label for="b">Plex server</label><select id="b" onchange="chooseServer('b')"><option value="">Select server</option></select><label for="bl">Library</label><select id="bl" onchange="libraryChanged()"><option value="">Select library</option></select></div>
 </div>
 <div class="compare-actions"><label><input type="checkbox" id="exact">Exact checksums <small>(requires mounted storage)</small></label><div class="compare-action-buttons"><button id="compareButton" disabled onclick="compare()">Compare</button></div></div>
-<div id="resultFilters" class="compare-filters" hidden><select id="filter" onchange="resetPage()"><option value="Missing from Destination" selected>Missing from Destination</option><option>Differences</option><option>All</option><option value="Source only">Source only</option><option value="Destination only">Destination only</option><option>Different files</option><option>Needs verification</option><option>Multiple versions or files</option><option>Potential missing versions</option><option>Subtitle differences</option><option>Missing external subtitles</option><option>External subtitles reported</option><option>Subtitle information unavailable</option><option>Metadata differs</option><option>Identical</option><option>Probable match</option><option>Ambiguous</option><option>Unavailable file</option></select><input id="search" placeholder="Search titles or filenames" oninput="resetPage()"><button type="button" onclick="chosen.clear();filePicks.clear();draw()" title="Deselect every selected row and file across all pages">Deselect all</button></div><div class="results-toolbar"><span id="counts" role="status" aria-live="polite"></span><label id="pageSizeControl" hidden>Rows per page <select id="pageSize" onchange="resetPage()"><option>10</option><option selected>20</option><option>50</option><option>100</option><option value="all">ALL</option></select></label></div>
+<div id="resultFilters" class="compare-filters" hidden><select id="filter" onchange="resetPage()"><option value="Missing from Destination" selected>Missing from Destination</option><option>Differences</option><option>All</option><option value="Source only">Source only</option><option value="Destination only">Destination only</option><option>Different files</option><option>Needs verification</option><option>Multiple versions or files</option><option>Potential missing versions</option><option>Subtitle differences</option><option>Missing external subtitles</option><option>External subtitles reported</option><option>Subtitle information unavailable</option><option>Metadata differs</option><option>Identical</option><option>Probable match</option><option>Ambiguous</option><option>Unavailable file</option></select><input id="search" placeholder="Search titles or filenames" oninput="resetPage()"><button type="button" id="metadataSyncButton" onclick="syncSelectedMetadata()" hidden>Sync date added &amp; watched</button><button type="button" onclick="chosen.clear();filePicks.clear();draw()" title="Deselect every selected row and file across all pages">Deselect all</button></div><div class="results-toolbar"><span id="counts" role="status" aria-live="polite"></span><label id="pageSizeControl" hidden>Rows per page <select id="pageSize" onchange="resetPage()"><option>10</option><option selected>20</option><option>50</option><option>100</option><option value="all">ALL</option></select></label></div>
 <div class="results-scroll" id="resultsScroll" hidden tabindex="0" aria-label="Scrollable movie comparison"><table><thead><tr><th scope="col"><button onclick="sortBy('selected')" aria-label="Sort by selection">Selected <span id="sort_selected"></span></button></th><th scope="col"><button onclick="sortBy('title')"><span id="titleHeading">Movie</span> <span id="sort_title"></span></button></th><th scope="col"><button onclick="sortBy('a')"><span id="sourceHeading">Source</span> <span id="sort_a"></span></button></th><th scope="col"><button onclick="sortBy('b')"><span id="destinationHeading">Destination</span> <span id="sort_b"></span></button></th><th scope="col"><button onclick="sortBy('status')">Status <span id="sort_status"></span></button></th></tr></thead><tbody id="rows"></tbody></table></div>
 <nav id="pagination" hidden class="pagination" aria-label="Comparison pages"></nav><button id="transferPreviewButton" hidden onclick="preview()">Preview file transfer</button><button type="button" id="optionalSourceButton" hidden onclick="connectOptionalSource()">Connect source share (optional)</button><div id="storagePanel" hidden><h3>Media storage required for exact comparison or sidecars</h3><p>Choose a matching mounted folder for each selected library. Compare again after configuring storage.</p><div id="storageFields"></div><button onclick="configureStorage()">Confirm storage folders</button><button onclick="$('storagePanel').hidden=true">Cancel</button></div><button id="collectionButton" hidden onclick="syncCollections()">Merge selected collection memberships</button></section><dialog id="smbDialog" aria-labelledby="smbTitle"><form id="smbForm">
 <div class="media-modal-heading"><h2 id="smbTitle">File share connection wizard</h2><button type="button" class="media-close-button" aria-label="Close connection wizard" title="Close" onclick="closeSmbWizard()">×</button></div>
@@ -776,7 +776,24 @@ function verifyRow(i){
   }finally{comparisonBusy=false;$('compareButton').disabled=resources.length<2;updateSwapState();}
  });
 }
+function syncSelectedMetadata(){
+ if(comparisonBusy||refreshingLibraries||transferBusy||remoteTransferBusy)return;
+ const plan=data?.id,indices=[...chosen].filter(i=>data?.rows[i]?.a?.kind==='movie'&&data.rows[i].b);
+ if(!plan||!indices.length){report('Select matched movies first.');return;}
+ if(!confirm('Copy date added and watched/unwatched status for '+indices.length+' movie(s) from '+serverName('a')+' to '+serverName('b')+'? This updates existing destination metadata without copying files.'))return;
+ comparisonBusy=true;$('compareButton').disabled=true;updateSwapState();
+ task(async()=>{
+  try{
+   report('Synchronizing movie metadata…');
+   const result=await api('/metadata/sync',{id:plan,indices});
+   if(data?.id!==plan)return;
+   for(const u of result.updates)data.rows[u.index]=u.row;
+   draw();report(result.results.join('\n'));
+  }finally{comparisonBusy=false;$('compareButton').disabled=resources.length<2;updateSwapState();}
+ });
+}
 function draw(){
+ $('metadataSyncButton').hidden=!(data?.rows?.length&&$('mediaType').value==='movie');
  $('optionalSourceButton').hidden=!(data?.rows?.length&&$('mediaType').value==='movie');
  const hasRows=Array.isArray(data?.rows)&&data.rows.length>0;
  for(const id of ['resultFilters','pageSizeControl','resultsScroll','pagination','transferPreviewButton','transferSection'])$(id).hidden=!hasRows;
@@ -830,7 +847,8 @@ function draw(){
   for(const [side,m,other] of [['a',r.a,r.b],['b',r.b,r.a]]){
    const cell=tr.insertCell();
    if(!m){cell.textContent='Missing';continue;}
-   if(!m.files.length){cell.textContent='No media files reported';continue;}
+   if(m.kind==='movie'){const meta=document.createElement('small');meta.style.display='block';meta.textContent='Added: '+(m.added?m.added.replace('T',' ').slice(0,19):'Unknown')+' · '+(m.watched?'Watched':'Unwatched');cell.append(meta);}
+   if(!m.files.length){cell.append(document.createTextNode('No media files reported'));continue;}
    if(m.files.length>1){const count=document.createElement('strong');count.style.display='block';count.style.color='#e5a00d';count.textContent=m.files.length+' media files';cell.append(count);}
    for(const [fileIndex,f] of m.files.entries()){
     const item=document.createElement('div');item.style.marginBottom='6px';
@@ -1046,7 +1064,7 @@ function renderTransfer(j){
  $('transferSubs').textContent='External subtitles: '+(p.subtitle_copied||0)+' copied · '+(p.subtitle_skipped||0)+' identical · '+(p.subtitle_failed||0)+' failed';
  $('transferScan').hidden=!p.scan||p.scan==='not requested';
  $('transferScan').textContent=$('transferScan').hidden?'':'Destination library scan: '+p.scan;
- $('transferDetails').textContent=(j.log||[]).join('\n');
+ $('transferDetails').textContent=(p.metadata_total!=null?'Metadata: '+(p.metadata_done||0)+' verified · '+(p.metadata_failed||0)+' failed/pending · '+p.metadata_total+' movies\n\n':'')+(j.log||[]).join('\n');
 }
 async function refreshTransferredRows(id){
  if(!data||!id)return;

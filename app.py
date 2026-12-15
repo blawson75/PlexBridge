@@ -656,6 +656,40 @@ def media_preview(plan,row,side,file_index):
     response.call_on_close(cleanup)
     return response
 
+def movie_metadata(item):
+    added=getattr(item,'addedAt',None)
+    return {'added':int(added.timestamp()) if added is not None else None,'watched':bool(item.isWatched)}
+
+def sync_movie_metadata(source,destination):
+    wanted=movie_metadata(source)
+    before=movie_metadata(destination)
+    errors=[]
+    if wanted['added'] is None:
+        errors.append('Source date added unavailable')
+    elif wanted['added']!=before['added']:
+        try: destination.editAddedAt(wanted['added'],locked=True)
+        except Exception: errors.append('Date added edit failed')
+    if wanted['watched']!=before['watched']:
+        try:
+            if wanted['watched']: destination.markWatched()
+            else: destination.markUnwatched()
+        except Exception: errors.append('Watched status edit failed')
+    destination.reload()
+    actual=movie_metadata(destination)
+    for field in ('added','watched'):
+        if actual[field]!=wanted[field]: errors.append(field+' verification mismatch')
+    return errors
+
+def find_metadata_target(server,section,source_row,expected):
+    found=section.search(title=source_row['title'])
+    candidates=inventory(server,section.title,section,items=found)
+    matched=[m for m in candidates if matches(source_row,m)]
+    if len(matched)!=1: return None
+    candidate=matched[0]
+    if not all(any(f['filename'].casefold()==ntpath.basename(path).casefold() and f['size']==size
+                   for f in candidate['files']) for path,size in expected): return None
+    return connect(server).fetchItem(int(candidate['key']))
+
 def plan_owned(plan):
     q,rows=PLANS[plan]
     src,dst=SERVERS[q['a']],SERVERS[q['b']]
@@ -693,6 +727,43 @@ def verify_comparison_row():
         annotate_subtitles(updated)
         rows[i]=updated
         return jsonify(index=i,row=updated)
+    finally:
+        with LOCK: COMPARISONS.pop(key,None)
+
+@app.post('/metadata/sync')
+def sync_selected_metadata():
+    q,rows,src,dst=plan_owned(request.json['id'])
+    owner=session.get('owner')
+    indices=request.json.get('indices',[])
+    if not isinstance(indices,list) or not indices or any(type(i) is not int or not 0<=i<len(rows) for i in indices): raise ValueError('Select valid matched movie rows')
+    key=(owner,'metadata')
+    with LOCK:
+        if running_transfer(owner) or any(k[0]==owner for k in COMPARISONS): raise ValueError('Wait for active operations')
+        COMPARISONS[key]=True
+    try:
+        sp,dp=connect(src),connect(dst)
+        section=dp.library.section(q['bl'])
+        if section.type!='movie': raise ValueError('Metadata sync currently supports movies only')
+        results=[];updates=[]
+        for i in dict.fromkeys(indices):
+            r=rows[i];a,b=r.get('a'),r.get('b')
+            if not a or not b or a.get('kind')!='movie' or r['status']=='Ambiguous':
+                results.append('Skipped: select an unambiguous matched movie');continue
+            try:
+                source=sp.fetchItem(int(a['key']))
+                target=dp.fetchItem(int(b['key']))
+                live_a=inventory(src,q['al'],sp.library.section(q['al']),items=[source])[0]
+                live_b=inventory(dst,q['bl'],section,items=[target])[0]
+                if not matches(a,live_a) or not matches(a,live_b) or str(target.librarySectionID)!=str(section.key): raise ValueError('Movie identity changed')
+                errors=sync_movie_metadata(source,target)
+                live_b=inventory(dst,q['bl'],section,items=[target])[0]
+                fresh=compare([live_a],[live_b])[0]
+                fresh['source_candidates']=source_candidates(fresh)
+                annotate_subtitles(fresh);rows[i]=fresh;updates.append({'index':i,'row':fresh})
+                results.append(a['title']+': '+('; '.join(errors) if errors else 'Date added and watched status verified'))
+            except Exception as e:
+                results.append(a['title']+': metadata sync failed ('+type(e).__name__+')')
+        return jsonify(results=results,updates=updates)
     finally:
         with LOCK: COMPARISONS.pop(key,None)
 
@@ -1074,6 +1145,48 @@ def run():
             connect(SERVERS[job['q']['b']]).library.section(job['q']['bl']).update()
             progress['scan']='requested; Plex may still be scanning'
         except Exception: failed=True; progress['scan']='request failed'; job['log'].append('Plex scan request failed')
+        # Metadata belongs to the Plex library item, not the movie file.
+        metadata_tasks={}
+        for n,op in enumerate(job['ops']):
+            outcome=job['outcomes'].get(n,{})
+            if op.get('sidecar') or outcome.get('result') not in ('copied','identical') or 'row_index' not in op: continue
+            metadata_tasks.setdefault(op['row_index'],[]).append((outcome['actual'],sizes[n]))
+        plan=PLANS.get(job.get('plan_id'))
+        if plan:
+            _,plan_rows=plan
+            metadata_tasks={i:expected for i,expected in metadata_tasks.items() if plan_rows[i].get('a',{}).get('kind')=='movie'}
+        else: metadata_tasks={}
+        if metadata_tasks:
+            progress.update(phase='preserving date added and watched status',metadata_total=len(metadata_tasks),metadata_done=0,metadata_failed=0)
+            deadline=time.monotonic()+180
+            try:
+                source_server=SERVERS[job['q']['a']];destination_server=SERVERS[job['q']['b']]
+                sp=connect(source_server);section=connect(destination_server).library.section(job['q']['bl'])
+                while metadata_tasks:
+                    for i,expected in list(metadata_tasks.items()):
+                        a=plan_rows[i]['a']
+                        try:
+                            target=find_metadata_target(destination_server,section,a,expected)
+                            if target is None: continue
+                            source=sp.fetchItem(int(a['key']))
+                            errors=sync_movie_metadata(source,target)
+                            if errors:
+                                failed=True;progress['metadata_failed']+=1
+                                job['log'].append('Metadata: '+a['title']+' — '+'; '.join(errors))
+                            else:
+                                progress['metadata_done']+=1
+                                job['log'].append('Metadata verified: '+a['title']+' — date added and watched status')
+                        except Exception as e:
+                            failed=True;progress['metadata_failed']+=1
+                            job['log'].append('Metadata failed: '+a['title']+' ('+type(e).__name__+')')
+                        metadata_tasks.pop(i)
+                    if not metadata_tasks or time.monotonic()>=deadline: break
+                    time.sleep(5)
+            except Exception:
+                job['log'].append('Unable to connect for metadata updates')
+            for i in metadata_tasks:
+                failed=True;progress['metadata_failed']+=1
+                job['log'].append('Metadata pending: '+plan_rows[i]['a']['title']+' — use Sync date added & watched after Plex recognizes the movie')
         progress['phase']='completed with issues' if failed else 'completed'
         job['finished']=time.time()
         job['state']='completed with issues' if failed else 'completed'

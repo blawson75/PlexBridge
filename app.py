@@ -63,19 +63,70 @@ def connect(s):
     if not LOGIN.verify(s['owner'],p.machineIdentifier):
         raise ValueError('Server ownership could not be verified')
     return p
-def library_items(section):
-    if section.type=='artist': return section.search(libtype='track')
-    if section.type=='photo': return section.search(libtype='photo')
-    if section.type=='movie': return section.all()
+def library_items(section,maxresults=None):
+    # PlexAPI paginates the library internally; larger pages reduce HTTP calls.
+    options={'container_size':200}
+    if maxresults is not None: options['maxresults']=maxresults
+    if section.type=='artist': return section.search(libtype='track',**options)
+    if section.type=='photo': return section.search(libtype='photo',**options)
+    if section.type=='movie': return section.all(**options)
     raise ValueError('Choose a movie or music library')
 
-def inventory(s,library,section=None,progress=None,items=None):
+def comparison_movie_details(section,items,batch_size=40):
+    """Fetch full movie metadata in bounded groups, falling back to normal lazy loads."""
+    if not items: return []
+    def complete_detail(original,detail):
+        # A server that returns a partial/incompatible batch must not silently
+        # lose identity, watched state, media paths, or other listed metadata.
+        before=getattr(original,'_data',None); after=getattr(detail,'_data',None)
+        if before is None or after is None: return False
+        attrs=('ratingKey','title','year','editionTitle','summary','addedAt','viewCount','updatedAt')
+        if any(k in before.attrib and k not in after.attrib for k in attrs): return False
+        def tags(node,tag,attr):
+            return {v.get(attr) for v in node.findall(tag) if v.get(attr)}
+        for tag,attr in (('Guid','id'),('Collection','tag'),('Media/Part','id')):
+            if not tags(before,tag,attr)<=tags(after,tag,attr): return False
+        for media in before.findall('Media'):
+            candidates=[m for m in after.findall('Media') if m.get('id')==media.get('id')]
+            if len(candidates)!=1 or any(k in media.attrib and k not in candidates[0].attrib for k in ('duration','videoResolution','videoCodec','audioCodec','bitrate','container','width','height')): return False
+        for part in before.findall('Media/Part'):
+            candidates=[p for p in after.findall('Media/Part') if p.get('id')==part.get('id')]
+            if len(candidates)!=1 or any(k in part.attrib and k not in candidates[0].attrib for k in ('file','size','duration')): return False
+            if not tags(part,'Stream','id')<=tags(candidates[0],'Stream','id'): return False
+        return True
+    hydrated=[]; batches=0; fallbacks=0
+    for start in range(0,len(items),batch_size):
+        group=items[start:start+batch_size]
+        try:
+            keys=[int(item.ratingKey) for item in group]
+            details=section.fetchItems(keys,container_size=len(keys),params={'includeGuids':1})
+            by_key={int(item.ratingKey):item for item in details}
+            if len(details)!=len(group) or set(by_key)!=set(keys): raise ValueError('Incomplete batch metadata')
+            completed=[]; group_fallbacks=0
+            for original in group:
+                detail=by_key[int(original.ratingKey)]
+                if not complete_detail(original,detail):
+                    completed.append(original); group_fallbacks+=1; continue
+                # These are the detail endpoint results, not lightweight search
+                # results. Prevent empty optional fields from triggering N more
+                # network requests, without changing any global PlexAPI setting.
+                detail._autoReload=False
+                completed.append(detail)
+            hydrated.extend(completed); fallbacks+=group_fallbacks; batches+=1
+        except Exception as exc:
+            app.logger.info('Batch movie metadata unavailable (%s); using standard retrieval',type(exc).__name__)
+            hydrated.extend(items[start:]); fallbacks+=len(items)-start; break
+    app.logger.info('Comparison movie detail batches: %d requests, %d item fallbacks',batches,fallbacks)
+    return hydrated
+
+def inventory(s,library,section=None,progress=None,items=None,batch_details=False):
     section=section if section is not None else connect(s).library.section(library)
     rows=[]
     started=time.monotonic()
     items=library_items(section) if items is None else items
     app.logger.info('Comparison library retrieval: %d entries in %.2fs',len(items),time.monotonic()-started)
     started=time.monotonic()
+    if batch_details and section.type=='movie': items=comparison_movie_details(section,items)
     if progress: progress(0,len(items))
     for m in items:
         files=[]
@@ -386,7 +437,7 @@ def storage_detect():
     if section.type not in ('movie','artist','photo') or len(section.locations)!=1:
         raise ValueError('Storage detection currently supports single-location media libraries')
     samples=[]
-    for movie in library_items(section)[:10]:
+    for movie in library_items(section,maxresults=10):
         for media in movie.media:
             for part in media.parts:
                 if part.file and getattr(part,'size',None) is not None:
@@ -407,7 +458,7 @@ def compare_request(q,owner,progress):
         started=time.monotonic()
         section=connect(server).library.section(library)
         app.logger.info('Comparison %s ownership and library lookup: %.2fs',side,time.monotonic()-started)
-        items=inventory(server,library,section)
+        items=inventory(server,library,section,batch_details=True)
         app.logger.info('Comparison %s library ready: %d entries in %.2fs',side,len(items),time.monotonic()-started)
         return section.type,items
     with ThreadPoolExecutor(max_workers=2) as pool:

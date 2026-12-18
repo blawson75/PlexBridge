@@ -166,9 +166,53 @@ dialog::backdrop{background:rgba(0,0,0,.72)}
 #transferMonitor #transferDetails{background:#171b21;color:#eee;padding:12px;border:1px solid #48515b;border-radius:8px}
 #transferMonitor details{margin:14px 0}
 
-</style></head><body><h1>PlexBridge <small>0.2.0-dev</small></h1><div id="operationStatus" role="status" aria-live="polite"></div><p>Compare, copy and reconcile movie libraries without deleting source media.</p><section><h2>1 · Plex account</h2><p>Sign in using your Plex account. Only servers you own can be used.</p>
+/* Guided transfer layout */
+:root{color-scheme:dark;--accent:#e5a00d;--muted:#b8c3d0;--surface:#242a32;--border:#48515b}
+[hidden]{display:none!important}
+body{max-width:1320px;padding:24px;line-height:1.45}
+h1,h2,h3{line-height:1.25}h2{font-size:21px;margin:0 0 12px}h3{font-size:16px}
+p{margin:8px 0 12px}.muted{color:var(--muted);font-size:13px}
+.app-header{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:18px}
+.app-header h1{font-size:29px;margin:0;color:#f3f4f6}.app-header h1 small{font-size:12px;font-weight:400;color:var(--muted)}
+.app-header p{margin:4px 0 0;color:var(--muted);font-size:14px}
+section{padding:22px;border:1px solid #3b4550;border-radius:12px}
+button{background:#343c47;border:1px solid #626c79;font-weight:550;padding:9px 14px}
+button.primary-action{background:var(--accent);color:#181a1d;border-color:var(--accent);font-weight:700}
+button:disabled{opacity:.5;cursor:not-allowed}
+#operationStatus:empty{display:none}#operationStatus{font-size:13px;color:var(--muted);margin:8px 0}
+.account-row,.account-settings,.selection-controls,.action-buttons,.review-actions,.monitor-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.account-row #loginStatus{flex:1;min-width:180px}
+.account-settings{margin-top:12px}.account-settings details{margin-left:auto}
+summary{cursor:pointer;color:var(--muted);font-weight:550}
+details[open]>summary{margin-bottom:10px}
+.server-panel h3{font-size:18px;margin-bottom:3px}.server-panel p{margin:0 0 12px}
+.server-panel{background:#1e242c;padding:18px}
+.compare-top{margin-bottom:12px}@media(min-width:801px){.compare-top #refreshLibraries{grid-column:3}}.compare-actions{align-items:flex-end;border-bottom:0;padding-bottom:0}
+.compare-actions details{max-width:520px}
+.result-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}
+#resultFilters{display:grid;grid-template-columns:minmax(180px,1fr) minmax(220px,2fr);gap:12px;margin:12px 0}
+#resultFilters label{font-size:13px;color:var(--muted);display:flex;flex-direction:column;gap:5px}
+#resultFilters select,#resultFilters input{width:100%;min-width:0;box-sizing:border-box}
+.selection-bar{display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap;background:#1b2027;border:1px solid var(--border);border-radius:9px;padding:12px;margin:12px 0}
+.selection-count{font-size:14px;font-weight:650;color:#f3f4f6}
+.selection-controls button,.action-buttons button,.review-actions button,.monitor-actions button{margin:0}
+.results-toolbar{font-size:13px;color:var(--muted);margin:12px 0}
+.results-scroll{max-height:65vh;overflow:auto;border-radius:8px}
+.results-scroll th{top:0;z-index:2}.results-scroll td{vertical-align:top;word-break:normal}
+.results-scroll tbody tr:hover{background:#ffffff06}.results-scroll tbody tr:has(td:first-child>input:checked){background:#e5a00d0a}
+.advanced-actions{margin-top:14px}.advanced-actions button{margin-left:0}
+#transferSection{scroll-margin-top:16px}
+#log{background:#191e25;border:1px solid var(--border);border-radius:8px;padding:14px;max-height:350px;overflow:auto;margin:14px 0;font:13px/1.55 system-ui}
+#log:empty{display:none}.review-actions{justify-content:flex-end}
+#transferState{font-size:18px}.monitor-actions{justify-content:flex-end;margin-top:18px}
+#transferMetadata{padding:10px 12px;background:#1b2027;border-radius:7px;color:#e9edf2}
+#transferMonitor p{margin:8px 0 12px}
+#smbDialog .wizard-actions{margin-top:16px}
+@media(max-width:800px){body{padding:12px}section{padding:15px}.results-scroll{max-height:60vh}.results-scroll th{position:sticky}.account-settings details{margin-left:0}}
+@media(max-width:620px){#resultFilters{grid-template-columns:1fr}.selection-bar{align-items:stretch}.selection-controls,.action-buttons{width:100%}.action-buttons button{flex:1}.compare-actions details{width:100%}.compare-action-buttons{width:100%}.review-actions button{flex:1}.app-header h1{font-size:25px}section{padding:12px}}
+</style></head><body><header class="app-header"><div><h1>PlexBridge <small>0.2.0-dev</small></h1><p>Copy your media between Plex servers without deleting the originals.</p></div><button type="button" id="transferMonitorButton" hidden onclick="showTransferMonitor()">Transfer history</button></header><div id="operationStatus" role="status" aria-live="polite"></div><section><h2>1. Sign in to Plex</h2><div class="account-row"><p class="muted">Use the Plex account that owns both servers.</p>
 <button id="signIn" onclick="signIn()">Sign in with Plex</button>
-<span id="loginStatus" role="status" aria-live="polite"></span><span id="sessionControls" hidden><button id="signOut" onclick="signOut()">Sign out</button><label>Idle timeout (minutes) <input id="idleMinutes" type="number" min="1" max="1440" value="60" style="width:85px"></label><button onclick="saveSessionSettings()">Apply</button></span>
+<span id="loginStatus" role="status" aria-live="polite"></span></div><div id="sessionControls" class="account-settings" hidden><button id="signOut" onclick="signOut()">Sign out</button><details><summary>Session settings</summary><label>Sign out after inactivity (minutes) <input id="idleMinutes" type="number" min="1" max="1440" value="60" style="width:85px"></label><button onclick="saveSessionSettings()">Save</button></details></div>
 <dialog id="loginModal" aria-labelledby="loginTitle" style="background:#242a32;color:#eee;border:1px solid #626c79;border-radius:12px;padding:28px;max-width:440px;width:85%">
 <h2 id="loginTitle">Sign in to Plex</h2>
 <p><span class="discovery-spinner" aria-hidden="true"></span> <span id="modalStatus" role="status" aria-live="polite">Preparing secure sign-in...</span></p>
@@ -176,7 +220,7 @@ dialog::backdrop{background:rgba(0,0,0,.72)}
 <a id="loginLink" hidden target="_blank" rel="noopener noreferrer" style="color:#e5a00d">Open Plex sign-in manually</a>
 <p><button id="cancelLogin" type="button" onclick="cancelSignIn()">Cancel sign-in</button></p>
 </dialog>
-</section><section><h2>2 · Compare libraries</h2>
+</section><section><h2>2. Choose where to copy from and to</h2>
 <div class="compare-top">
  <div class="media-tabs" role="group" aria-label="Media type">
   <button type="button" data-media="movie" aria-pressed="true" onclick="selectMedia('movie')"><svg class="media-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M7 3v18M17 3v18M3 8h4m-4 8h4M17 8h4m-4 8h4M10 9l4 3-4 3z"/></svg> Movies</button>
@@ -184,29 +228,27 @@ dialog::backdrop{background:rgba(0,0,0,.72)}
   <button type="button" data-media="photo" aria-pressed="false" onclick="selectMedia('photo')"><svg class="media-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m3 17 5-5 4 4 4-6 5 7"/></svg> Photos</button>
  </div>
  <select id="mediaType" hidden aria-label="Media type"><option value="movie">Movies</option><option value="artist">Music</option><option value="photo">Photos</option></select>
- <button id="swapDirection" class="swap-direction" hidden type="button" onclick="swap()" title="Swap direction" aria-label="Swap source and destination servers and libraries"><svg viewBox="0 0 112 34" width="112" height="34" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 27 C29 1 83 1 104 27 M8 17 V27 H19 M93 27 H104 V17"/></svg><span>Swap</span></button>
- <button id="refreshLibraries" class="secondary-action" type="button" onclick="reloadLibraries()" title="Refresh Plex servers and libraries without signing in again">↻ Refresh servers</button>
+ <button id="swapDirection" class="swap-direction" hidden type="button" onclick="swap()" title="Swap direction" aria-label="Swap source and destination servers and libraries"><svg viewBox="0 0 112 34" width="112" height="34" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 27 C29 1 83 1 104 27 M8 17 V27 H19 M93 27 H104 V17"/></svg><span>Switch direction</span></button>
+ <button id="refreshLibraries" class="secondary-action" type="button" onclick="reloadLibraries()" title="Refresh Plex servers and libraries without signing in again">↻ Find servers again</button>
 </div>
 <p id="serverRequirement" role="status" aria-live="polite" hidden style="color:#ffc44d;margin:8px 0 16px"></p><div class="server-panels">
- <div class="server-panel"><h3>Source</h3><label for="a">Plex server</label><select id="a" onchange="chooseServer('a')"><option value="">Select server</option></select><label for="al">Library</label><select id="al" onchange="libraryChanged()"><option value="">Select library</option></select></div>
- <div class="server-panel"><h3>Destination</h3><label for="b">Plex server</label><select id="b" onchange="chooseServer('b')"><option value="">Select server</option></select><label for="bl">Library</label><select id="bl" onchange="libraryChanged()"><option value="">Select library</option></select></div>
+ <div class="server-panel"><h3>Copy from</h3><p class="muted">Your original media</p><label for="a">Plex server</label><select id="a" onchange="chooseServer('a')"><option value="">Select server</option></select><label for="al">Library</label><select id="al" onchange="libraryChanged()"><option value="">Select library</option></select></div>
+ <div class="server-panel"><h3>Copy to</h3><p class="muted">Where you want the copies</p><label for="b">Plex server</label><select id="b" onchange="chooseServer('b')"><option value="">Select server</option></select><label for="bl">Library</label><select id="bl" onchange="libraryChanged()"><option value="">Select library</option></select></div>
 </div>
-<div class="compare-actions"><label><input type="checkbox" id="exact">Exact checksums <small>(requires mounted storage)</small></label><div class="compare-action-buttons"><button id="compareButton" disabled onclick="compare()">Compare</button></div></div>
-<div id="resultFilters" class="compare-filters" hidden><select id="filter" onchange="resetPage()"><option value="Missing from Destination" selected>Missing from Destination</option><option>Differences</option><option>All</option><option value="Source only">Source only</option><option value="Destination only">Destination only</option><option>Different files</option><option>Needs verification</option><option>Multiple versions or files</option><option>Potential missing versions</option><option>Subtitle differences</option><option>Missing external subtitles</option><option>External subtitles reported</option><option>Subtitle information unavailable</option><option>Metadata differs</option><option>Identical</option><option>Probable match</option><option>Ambiguous</option><option>Unavailable file</option></select><input id="search" placeholder="Search titles or filenames" oninput="resetPage()"><button type="button" id="metadataSyncButton" onclick="syncSelectedMetadata()" hidden>Sync date added &amp; watched</button><button type="button" id="selectAllButton" onclick="selectAllFiltered()" title="Select all transferable results matching the current filter and search, across all pages">Select all</button><button type="button" onclick="chosen.clear();filePicks.clear();draw()" title="Deselect every selected row and file across all pages">Deselect all</button></div><div class="results-toolbar"><span id="counts" role="status" aria-live="polite"></span><label id="pageSizeControl" hidden>Rows per page <select id="pageSize" onchange="resetPage()"><option>10</option><option selected>20</option><option>50</option><option>100</option><option value="all">ALL</option></select></label></div>
+<div class="compare-actions"><details><summary>Advanced comparison settings</summary><label><input type="checkbox" id="exact"> Verify files byte for byte</label><p class="muted">Slower but confirms identical files. Requires access to both storage folders; required for photos.</p></details><div class="compare-action-buttons"><button class="primary-action" id="compareButton" disabled onclick="compare()">Compare libraries</button></div></div><div id="storagePanel" hidden><h3>Connect both storage folders</h3><p>Select the folder used by each Plex library. Compare again after connecting.</p><div id="storageFields"></div><button class="primary-action" onclick="configureStorage()">Connect folders</button><button onclick="$('storagePanel').hidden=true">Cancel</button></div></section><section id="resultsSection" hidden><h2>3. Choose what to transfer</h2>
+<div id="resultFilters" class="compare-filters" hidden><label>Show<select id="filter" onchange="resetPage()"><option value="Missing from Destination" selected>Missing files on destination</option><option value="Metadata differs">Different movie information</option><option value="All">All compared items</option><option value="Differences">All differences</option><option value="Source only">Source only</option><option value="Destination only">Destination only</option><optgroup label="File and subtitle details"><option>Different files</option><option>Needs verification</option><option>Multiple versions or files</option><option>Potential missing versions</option><option>Subtitle differences</option><option>Missing external subtitles</option><option>External subtitles reported</option><option>Subtitle information unavailable</option><option>Identical</option><option>Probable match</option><option>Ambiguous</option><option>Unavailable file</option></optgroup></select></label><label>Search<input id="search" placeholder="Title or filename" oninput="resetPage()"></label></div><div id="selectionBar" class="selection-bar" hidden><div><div id="selectionCount" class="selection-count" aria-live="polite">No items selected</div><div class="selection-controls"><button type="button" id="selectAllButton" onclick="selectAllFiltered()" title="Select every matching item, including other pages">Select all results</button><button type="button" id="clearSelectionButton" onclick="chosen.clear();filePicks.clear();draw()" title="Clear every selection, including other pages">Clear selection</button></div></div><div class="action-buttons"><button type="button" id="metadataSyncButton" onclick="syncSelectedMetadata()" hidden title="Copy date added and watched status without copying media files">Copy date added &amp; watched status only</button><button class="primary-action" id="transferPreviewButton" hidden onclick="preview()">Review files to copy</button></div></div><div class="results-toolbar"><span id="counts" role="status" aria-live="polite"></span><label id="pageSizeControl" hidden>Rows per page <select id="pageSize" onchange="resetPage()"><option>10</option><option selected>20</option><option>50</option><option>100</option><option value="all">ALL</option></select></label></div>
 <div class="results-scroll" id="resultsScroll" hidden tabindex="0" aria-label="Scrollable movie comparison"><table><thead><tr><th scope="col"><button onclick="sortBy('selected')" aria-label="Sort by selection">Selected <span id="sort_selected"></span></button></th><th scope="col"><button onclick="sortBy('title')"><span id="titleHeading">Movie</span> <span id="sort_title"></span></button></th><th scope="col"><button onclick="sortBy('a')"><span id="sourceHeading">Source</span> <span id="sort_a"></span></button></th><th scope="col"><button onclick="sortBy('b')"><span id="destinationHeading">Destination</span> <span id="sort_b"></span></button></th><th scope="col"><button onclick="sortBy('status')">Status <span id="sort_status"></span></button></th></tr></thead><tbody id="rows"></tbody></table></div>
-<nav id="pagination" hidden class="pagination" aria-label="Comparison pages"></nav><button id="transferPreviewButton" hidden onclick="preview()">Preview file transfer</button><button type="button" id="optionalSourceButton" hidden onclick="connectOptionalSource()">Connect source share (optional)</button><div id="storagePanel" hidden><h3>Media storage required for exact comparison or sidecars</h3><p>Choose a matching mounted folder for each selected library. Compare again after configuring storage.</p><div id="storageFields"></div><button onclick="configureStorage()">Confirm storage folders</button><button onclick="$('storagePanel').hidden=true">Cancel</button></div><button id="collectionButton" hidden onclick="syncCollections()">Merge selected collection memberships</button></section><dialog id="smbDialog" aria-labelledby="smbTitle"><form id="smbForm">
-<div class="media-modal-heading"><h2 id="smbTitle">File share connection wizard</h2><button type="button" class="media-close-button" aria-label="Close connection wizard" title="Close" onclick="closeSmbWizard()">×</button></div>
+<nav id="pagination" hidden class="pagination" aria-label="Comparison pages"></nav><details id="advancedActions" class="advanced-actions" hidden><summary>More options</summary><button type="button" id="collectionButton" hidden onclick="syncCollections()">Copy collection memberships</button><button type="button" id="optionalSourceButton" hidden onclick="connectOptionalSource()">Connect original storage for extra subtitles</button></details></section><dialog id="smbDialog" aria-labelledby="smbTitle"><form id="smbForm">
+<div class="media-modal-heading"><h2 id="smbTitle">Connect media storage</h2><button type="button" class="media-close-button" aria-label="Close connection wizard" title="Close" onclick="closeSmbWizard()">×</button></div>
 <p id="smbDestination" class="wizard-destination"></p>
 <div class="wizard-progress" aria-label="Connection progress"><span id="smbStep1">1. Get started</span><span id="smbStep2">2. Sign in</span><span id="smbStep3">3. Find folder</span><span id="smbStep4">4. Verify</span></div>
 <section class="wizard-page" data-smb-step="1">
-<h3>Connect to your movie storage</h3><p id="smbRoleHelp"></p><p>PlexBridge can read original movies from your source Plex server. To save copies, it needs permission to write to the folder used by your destination Plex library.</p>
-<p>A file share is a folder made available over your network by a NAS or computer. SMB (also called Windows file sharing) is the most common option.</p>
-<p>We will try to locate that folder automatically. You do not need to know its network address or share name to get started. No movies will be copied until you review and approve a transfer.</p>
+<h3>Find your media folder</h3><p id="smbRoleHelp"></p><p>PlexBridge will try to find the shared folder on your computer or NAS automatically. You may need the username and password you use for that storage, which can be different from Plex.</p><p>No files will be copied until you review and start the transfer.</p>
 </section>
 <section class="wizard-page" data-smb-step="2" hidden>
 <h3>Sign in to your network storage</h3><p>Use the account you normally use to open shared folders on the destination NAS or computer. This may be different from your Plex account. <span id="smbAccessHelp">The account needs permission to create files in the destination movie folder.</span></p>
-<label for="smbHostChoice">Detected storage addresses</label><select id="smbHostChoice"></select><label for="smbDiscoveryHost">Storage address to use</label><input id="smbDiscoveryHost" placeholder="e.g. 192.168.0.100"><p class="wizard-help">Confirm this is the NAS or computer you trust with your storage credentials. You can correct the address without knowing the share name. Reachability only checks whether TCP port 445 is open.</p><label for="smbUser">Storage username</label><input id="smbUser" autocomplete="username" placeholder="Your NAS or computer username">
-<label for="smbPassword">Storage password</label><input id="smbPassword" type="password" autocomplete="current-password"><button type="button" id="smbTestLogin">Test sign-in only</button>
+<label for="smbHostChoice">Detected storage addresses</label><select id="smbHostChoice"></select><label for="smbDiscoveryHost">Storage address to use</label><input id="smbDiscoveryHost" placeholder="e.g. 192.168.0.100"><p class="wizard-help">Confirm this is the NAS or computer you trust with your storage credentials. You can correct the address without knowing the share name. </p><label for="smbUser">Storage username</label><input id="smbUser" autocomplete="username" placeholder="Your NAS or computer username">
+<label for="smbPassword">Storage password</label><input id="smbPassword" type="password" autocomplete="current-password"><button type="button" id="smbTestLogin">Check username and password</button>
 <p class="wizard-help">Not sure? Check the Users or Shared Folders settings in your NAS administration page, or ask the person who manages it. Leave both fields blank only if the share permits guest access. Credentials are used for this session only.</p>
 </section>
 <section class="wizard-page" data-smb-step="3" hidden>
@@ -222,8 +264,8 @@ dialog::backdrop{background:rgba(0,0,0,.72)}
 <section class="wizard-page" data-smb-step="4" hidden><h3>Verify the connection</h3><p id="smbVerifyText"></p><p>No movie files will be changed during this check.</p></section>
 <div id="smbLoginPanel" aria-live="polite" style="padding:10px;border:1px solid #626c79;border-radius:8px;margin:10px 0"><strong>Connection status</strong><div id="smbNetworkStatus"></div><div id="smbLoginStatus"></div><div id="smbShareStatus"></div><div id="smbFolderStatus"></div></div><p id="smbStatus" role="status" aria-live="polite"></p><details id="smbPermissionHelp"><summary>How to fix storage permissions</summary><p>Grant access to the username entered in this wizard, or to a dedicated group containing that account. Do not grant Everyone write access.</p><p><strong>Source:</strong> allow listing folders and reading movie and subtitle files. <strong>Destination:</strong> allow reading, creating folders and files, writing, renaming and removing temporary files. Check permissions on existing subfolders too.</p><p><strong>Synology:</strong> open Control Panel → Shared Folder, select the share, and edit its Permissions. Check the folder's permissions in File Station if necessary.</p><p><strong>Windows:</strong> right-click the shared folder → Properties → Sharing → Advanced Sharing → Permissions. Also check the Security tab for filesystem permissions.</p><p>For other NAS devices, look for Shared Folders, Users or Access Permissions in the administration interface. If you do not administer the storage, ask its administrator to grant the required access. Return here and retry after making changes.</p></details>
 <p class="wizard-help">Movie transfers use Plex-exposed external SRT subtitles by default. Connecting source storage is optional and can locate additional adjacent SRT files. Photo XMP support is planned.</p>
-<div class="wizard-actions"><button type="button" id="smbBack">Back</button><button type="submit" id="smbConnect">Next</button><button type="button" onclick="closeSmbWizard()">Cancel</button></div>
-<button type="button" class="secondary-action" id="smbSkipSource" hidden>Use Plex subtitles instead</button><button type="button" class="secondary-action" id="smbMounted" onclick="closeSmbWizard();task(requestStorage)">Use existing mounted folders instead</button>
+<div class="wizard-actions"><button type="button" onclick="closeSmbWizard()">Cancel</button><button type="button" id="smbBack">Back</button><button class="primary-action" type="submit" id="smbConnect">Continue</button></div>
+<button type="button" class="secondary-action" id="smbSkipSource" hidden>Use Plex subtitles instead</button><button type="button" class="secondary-action" id="smbMounted" onclick="closeSmbWizard();task(requestStorage)">Use already connected folders (advanced)</button>
 </form></dialog><dialog id="mediaModal" aria-labelledby="mediaTitle" style="background:#242a32;color:#eee;border:1px solid #626c79;border-radius:12px;padding:20px;width:min(900px,90vw);max-height:90vh;overflow:auto">
 <div class="media-modal-heading"><h2 id="mediaTitle">Media preview</h2><button type="button" class="media-close-button" title="Close preview" aria-label="Close preview" onclick="document.getElementById('mediaModal').close()">×</button></div><img id="photoPlayer" alt="Photo preview" hidden style="max-width:100%;max-height:65vh;object-fit:contain"><div id="previewStage" class="preview-stage" tabindex="0" aria-label="Media player"><audio id="audioPlayer" preload="metadata" hidden></audio><video id="mediaPlayer" playsinline preload="metadata"></video><div id="audioBackdrop" hidden aria-hidden="true"><svg viewBox="0 0 24 24" width="64" height="64" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="2"/><path d="M12 5a7 7 0 0 0-7 7m7 7a7 7 0 0 0 7-7"/></svg></div><button id="centerPlay" type="button" onclick="togglePreviewPlayback()" aria-label="Play preview" title="Play preview">▶</button>
 <div id="previewTimeline" class="player-controls" hidden>
@@ -239,18 +281,18 @@ dialog::backdrop{background:rgba(0,0,0,.72)}
   <button type="button" id="previewFullscreen" onclick="togglePreviewFullscreen()" title="Fullscreen" aria-label="Fullscreen"><svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 3H3v6m12-6h6v6M3 15v6h6m12-6v6h-6"/></svg></button>
  </div>
 </div></div><p id="mediaMessage" role="status" aria-live="polite"></p><label>Playback <select id="mediaMode" onchange="loadMediaMode()"><option value="auto">Auto (try all compatible modes)</option><option value="direct">Direct play</option><option value="remux">FFmpeg remux (no quality loss)</option><option value="transcode">Plex transcode (720p)</option><option value="ffmpeg">FFmpeg transcode (720p)</option></select></label><small>Seeking streamed previews may take longer to resume.</small><dl id="mediaInfo"></dl><button type="button" onclick="document.getElementById('mediaModal').close()">Close preview</button></dialog>
-<button type="button" id="transferMonitorButton" hidden onclick="showTransferMonitor()">Transfer activity / history</button>
+
 <dialog id="transferMonitor" aria-labelledby="transferMonitorTitle">
 <div class="media-modal-heading"><h2 id="transferMonitorTitle">Transfer progress</h2><button type="button" class="media-close-button" aria-label="Minimize transfer monitor" onclick="$('transferMonitor').close()">×</button></div>
 <label for="transferHistorySelect">Transfer history (current session)</label><select id="transferHistorySelect" style="width:100%"></select>
 <p id="transferState" role="status" aria-live="polite"></p><p id="transferCurrent" style="overflow-wrap:anywhere"></p>
 <label for="transferFileBar">Current file</label><progress id="transferFileBar" style="width:100%"></progress><p id="transferFileText"></p>
 <div id="transferOverall"><label for="transferTotalBar">Overall work processed</label><progress id="transferTotalBar" style="width:100%"></progress><p id="transferTotalText"></p></div>
-<p id="transferRate"></p><p id="transferCounts"></p><p id="transferSubs"></p><p id="transferScan"></p>
+<p id="transferRate"></p><p id="transferCounts"></p><p id="transferSubs"></p><p id="transferScan"></p><p id="transferMetadata" hidden></p>
 <details><summary>Transfer log</summary><pre id="transferDetails" style="max-height:220px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere"></pre></details>
-<p id="transferReconcile" role="status"></p><button type="button" id="transferMore" hidden onclick="transferMore()">Transfer more?</button><button type="button" onclick="$('transferMonitor').close()">Minimize / close</button>
+<p id="transferReconcile" role="status"></p><p id="transferHideHelp" class="muted"></p><div class="monitor-actions"><button type="button" id="transferClose" onclick="$('transferMonitor').close()">Hide progress</button><button type="button" class="primary-action" id="transferMore" hidden onclick="transferMore()">Back to results</button></div>
 </dialog>
-<section id="transferSection" hidden><h2>3 · Transfer preview / activity</h2><pre id="log"></pre><button id="execute" disabled onclick="run()">Approve and copy</button></section><script>
+<section id="transferSection" hidden><h2 id="reviewHeading">4. Review transfer</h2><p id="reviewSummary" role="status" aria-live="polite"></p><pre id="log"></pre><div class="review-actions" id="reviewActions" hidden><button type="button" onclick="cancelPreview()">Change selection</button><button class="primary-action" id="execute" disabled onclick="run()">Start copying</button></div></section><script>
 const csrf={{csrf|tojson}}, $=id=>document.getElementById(id);let servers={},data=null,chosen=new Set(),visible=[],job=null;async function api(path,body){let r=await fetch(path,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-CSRF':csrf},body:JSON.stringify(body)});let x=await r.json();if(r.status===401&&accountId){resetSession('Plex session expired. Please sign in again.');}if(!r.ok)throw Error(x.error||r.status);return x}function report(x){
  const el=$('log');
  if(typeof x==='string'){el.textContent=x;return;}
@@ -378,18 +420,18 @@ function maybeFirstComparison(){
   compare();
  },250);
 }
-function libraryChanged(){invalidate();maybeFirstComparison();}
+function libraryChanged(){invalidate();updateSwapState();maybeFirstComparison();}
 function invalidate(){
  clearTimeout(reconcileTimer);reconciliation.clear();
  stopComparisonStatus();
- data=null;job=null;page=1;chosen.clear();filePicks.clear();$('execute').disabled=true;$('storagePanel').hidden=true;draw();
+ data=null;job=null;previewSignature=null;page=1;chosen.clear();filePicks.clear();$('execute').disabled=true;$('reviewActions').hidden=true;$('transferSection').hidden=true;$('storagePanel').hidden=true;draw();
 }
 function refreshServers(){
  const insufficient=!!accountId&&resources.length<2;
  const notice=$('serverRequirement');
  notice.hidden=!insufficient;
- notice.textContent=insufficient?(resources.length===1?'Plex reports only one owned server.':'No owned Plex servers were found.')+' PlexBridge requires two or more owned Plex servers to compare and transfer media. Add or connect another Plex server, then click Refresh servers.':'';
- $('compareButton').disabled=resources.length<2||comparisonBusy;
+ notice.textContent=insufficient?(resources.length===1?'Plex reports only one owned server.':'No owned Plex servers were found.')+' PlexBridge requires two or more owned Plex servers to compare and transfer media. Add or connect another Plex server, then click Find servers again.':'';
+ $('compareButton').disabled=!readyToCompare()||comparisonBusy||transferBusy||remoteTransferBusy||refreshingLibraries;
  $('swapDirection').hidden=!(resourceSelections.a&&resourceSelections.b&&resourceSelections.a!==resourceSelections.b&&resources.some(r=>r.id===resourceSelections.a)&&resources.some(r=>r.id===resourceSelections.b));
  $('sourceHeading').textContent=resources.find(r=>r.id===resourceSelections.a)?.name||'Source';
  $('destinationHeading').textContent=resources.find(r=>r.id===resourceSelections.b)?.name||'Destination';
@@ -411,7 +453,7 @@ async function withLoadingMessage(el,messages,fn){
  try{return await fn();}finally{clearInterval(timer);el.textContent=previous;}
 }
 function loadServerList(){
- return withLoadingMessage($('loginStatus'),['Finding your Plex servers…','Knocking on the servers’ doors…','Waking up the NAS hamsters…','Apparently, electrons have a speed limit…'],()=>api('/login/servers',{account:accountId}));
+ return withLoadingMessage($('loginStatus'),['Finding your Plex servers…','Waiting for Plex to respond…'],()=>api('/login/servers',{account:accountId}));
 }
 let refreshingLibraries=false;
 async function reloadLibraries(){
@@ -448,20 +490,20 @@ async function reloadLibraries(){
    }
   }
   refreshServers();draw();report(resources.length>=2?'Servers and libraries refreshed. Compare again when ready.':'Server discovery refreshed.');
- }catch(e){report(e.message);}
- finally{refreshingLibraries=false;button.disabled=false;maybeFirstComparison();}
+ }catch(e){report(e.message);$('operationStatus').textContent='Could not refresh servers: '+e.message;}
+ finally{refreshingLibraries=false;button.disabled=false;updateSwapState();maybeFirstComparison();}
 }
 function chooseServer(k){task(async()=>{
  const resource=$(k).value,version=++selectionVersion[k];
  resourceSelections[k]=resource;refreshServers();invalidate();
  $(k+'l').replaceChildren();delete servers[k];
- if(!resource)return;
+ if(!resource){updateSwapState();return;}
  const s=await withLoadingMessage($('counts'),['Loading '+serverName(k)+' libraries…','Asking Plex where you hid all your media…','Gathering your libraries…'],()=>api('/login/register',{resource}));
  if(version!==selectionVersion[k])return;
- servers[k]=s;libs(k);maybeFirstComparison();
+ servers[k]=s;libs(k);updateSwapState();maybeFirstComparison();
 })}
 function selectMedia(type){if($('mediaType').value===type)return;$('mediaType').value=type;for(const button of document.querySelectorAll('[data-media]'))button.setAttribute('aria-pressed',String(button.dataset.media===type));changeMediaType();}
-function changeMediaType(){libs('a');libs('b');const type=$('mediaType').value;$('titleHeading').textContent=type==='artist'?'Artist / Track':type==='photo'?'Photo':'Movie';$('exact').checked=type==='photo'||$('exact').checked;$('exact').disabled=type==='photo';invalidate();}
+function changeMediaType(){libs('a');libs('b');const type=$('mediaType').value;$('titleHeading').textContent=type==='artist'?'Artist / Track':type==='photo'?'Photo':'Movie';$('exact').checked=type==='photo'||$('exact').checked;$('exact').disabled=type==='photo';invalidate();updateSwapState();}
 function libs(k){
  const el=$(k+'l');el.replaceChildren();
  (servers[k]?.libraries||[]).filter(n=>(servers[k]?.library_types?.[n]||'movie')===$('mediaType').value).forEach(n=>opt(el,n,n));
@@ -479,13 +521,13 @@ async function swap(){
  [servers.a,servers.b]=[servers.b,servers.a];
  refreshServers();libs('a');libs('b');$('al').value=bl;$('bl').value=al;invalidate();
  $('filter').value='Missing from Destination';compare();
- }catch(e){report(e.message);}finally{swapBusy=false;updateSwapState();}
+ }catch(e){report(e.message);$('operationStatus').textContent=e.message;}finally{swapBusy=false;updateSwapState();}
 }
 let storageContext=null;
 async function requestStorage(){
  const ctx=['a','b'].map(k=>({k,resource:resourceSelections[k],library:$(k+'l').value}));
  if(ctx.some(c=>!c.resource||!c.library))throw Error('Select two servers and libraries first');
- storageContext=ctx;$('storageFields').replaceChildren();$('storagePanel').hidden=false;
+ storageContext=ctx;$('storageFields').replaceChildren();$('storagePanel').hidden=false;$('storagePanel').scrollIntoView({block:'start',behavior:'smooth'});
  for(const c of ctx){
   const box=document.createElement('div'), label=document.createElement('label'), input=document.createElement('input'), select=document.createElement('select');
   label.textContent=(c.k==='a'?'Source: ':'Destination: ')+c.library+' ';
@@ -547,7 +589,7 @@ function smbWizardPage(step){
  }
  $('smbBack').disabled=smbWorking||step===1;
  $('smbConnect').disabled=smbWorking||step===4;
- $('smbConnect').textContent=step===1?'Next':step===2?'Find my movie folder':step===3?'Verify and preview':'Verifying…';
+ $('smbConnect').textContent=step===1?'Continue':step===2?'Find my media folder':step===3?'Connect and review files':'Checking connection…';
  $('smbMounted').disabled=smbWorking;$('smbSkipSource').disabled=smbWorking;$('smbTestLogin').disabled=smbWorking;
  if(step===2&&!smbWorking){
   const epoch=smbWizardEpoch;
@@ -660,22 +702,46 @@ $('smbTestLogin').addEventListener('click',testSmbSignIn);
 $('smbForm').addEventListener('submit',e=>{e.preventDefault();smbSubmit();});
 $('smbSkipSource').addEventListener('click',()=>{if(!smbWorking&&smbSide==='a'&&confirm('Continue using Plex-exposed subtitles? Other external files may not be accessible.')){smbSubtitleSkips.add(smbSelectionKey());closeSmbWizard();preview();}});
 const filePicks=new Map();
-let comparisonStatus=null, comparisonTimer=null, comparisonBusy=false, transferBusy=false, swapBusy=false, remoteTransferBusy=false;
-function updateSwapState(){$('swapDirection').disabled=comparisonBusy||transferBusy||swapBusy||remoteTransferBusy||refreshingLibraries;}
-const comparisonMessages=[
- 'Comparing files…',
- 'Churning the electrons…',
- 'Burning up the processor (figuratively, we hope)…',
- 'Making the servers earn their keep…',
- 'Sorting through your cinematic empire…',
- 'Convincing the bits and bytes to cooperate…',
- 'Counting movies so you don’t have to…',
- 'Still comparing. The hamsters are working overtime…',
- 'Negotiating with the metadata…',
- 'Checking every nook and cranny of your movie collection…'
-];
+let comparisonStatus=null, comparisonTimer=null, comparisonBusy=false, transferBusy=false, swapBusy=false, remoteTransferBusy=false, previewBusy=false, previewSignature=null;
+function readyToCompare(){return !!(accountId&&servers.a&&servers.b&&$('al').value&&$('bl').value&&resources.length>=2);}
+function selectionSignature(){
+ return JSON.stringify([data?.id,[...chosen].sort((a,b)=>a-b).map(i=>[i,[...(filePicks.get(i)||new Set((data?.rows[i]?.a?.files||[]).map((_,n)=>n)))].sort((a,b)=>a-b)])]);
+}
+function updateSelectionActions(){
+ const busy=comparisonBusy||transferBusy||swapBusy||remoteTransferBusy||refreshingLibraries||previewBusy;
+ const matched=[...chosen].filter(i=>data?.rows[i]?.a?.kind==='movie'&&data.rows[i].b).length;
+ const filtered=filteredRows();
+ const outside=chosen.size-filtered.filter(({i})=>chosen.has(i)).length;
+ $('selectionCount').textContent=chosen.size?chosen.size.toLocaleString()+' selected'+(outside?' ('+outside.toLocaleString()+' outside this filter)':''):'No items selected';
+ $('selectAllButton').disabled=busy||!filtered.some(({r,i})=>!chosen.has(i)&&defaultFiles(r).length>0);
+ $('clearSelectionButton').disabled=busy||!chosen.size;
+ $('transferPreviewButton').disabled=busy||!chosen.size;
+ $('metadataSyncButton').disabled=busy||!matched;
+ $('collectionButton').disabled=busy||!chosen.size;
+ $('optionalSourceButton').disabled=busy||!chosen.size;
+ $('execute').disabled=busy||!job||previewSignature!==selectionSignature();
+}
+function updateSwapState(){
+ const busy=comparisonBusy||transferBusy||swapBusy||remoteTransferBusy||refreshingLibraries||previewBusy;
+ $('swapDirection').disabled=busy;
+ $('compareButton').disabled=busy||!readyToCompare();
+ updateSelectionActions();
+}
+function showActivity(title,summary=''){
+ $('transferSection').hidden=false;$('reviewHeading').textContent=title;$('reviewSummary').textContent=summary;
+ $('reviewActions').hidden=true;
+}
+function revealReview(){
+ $('transferSection').scrollIntoView({block:'start',behavior:'smooth'});
+}
+function cancelPreview(scroll=true){
+ job=null;previewSignature=null;$('reviewActions').hidden=true;$('execute').disabled=true;$('reviewSummary').textContent='';
+ $('transferSection').hidden=true;report('');
+ if(scroll)$('selectionBar').scrollIntoView({block:'center',behavior:'smooth'});
+}
+const comparisonMessages=['Comparing libraries…','Checking media and file information…','Looking for missing and different files…'];
 function paintComparisonStatus(){
- const el=$('counts');el.replaceChildren();
+ $('resultsSection').hidden=false;const el=$('counts');el.replaceChildren();
  const spinner=document.createElement('span');spinner.className='discovery-spinner';spinner.setAttribute('aria-hidden','true');spinner.style.verticalAlign='middle';spinner.style.marginRight='8px';
  el.append(spinner,document.createTextNode(comparisonStatus||'Comparing libraries…'));
 }
@@ -694,7 +760,7 @@ function startComparisonStatus(exact){
  },3500);
 }
 function compare(){
- if(comparisonBusy||refreshingLibraries||transferBusy||remoteTransferBusy||resources.length<2)return;
+ if(comparisonBusy||refreshingLibraries||transferBusy||remoteTransferBusy||previewBusy||!readyToCompare())return;
  comparisonBusy=true;$('compareButton').disabled=true;updateSwapState();
  task(async()=>{
   try{
@@ -706,7 +772,7 @@ function compare(){
    try{
     const result=await api('/compare',{a:ids[0],b:ids[1],al,bl,exact});
     if(!comparisonStatus||servers.a?.id!==ids[0]||servers.b?.id!==ids[1]||$('al').value!==al||$('bl').value!==bl)return;
-    data=result;chosen.clear();stopComparisonStatus();draw();report(data.rows.length+' comparison rows');
+    data=result;chosen.clear();stopComparisonStatus();draw();report('');$('resultsSection').scrollIntoView({block:'start',behavior:'smooth'});
    }catch(e){
     if(comparisonStatus){stopComparisonStatus();$('counts').textContent='Comparison failed: '+e.message;}
     throw e;
@@ -757,22 +823,22 @@ function sortValue(r,i){
  if(!m.files.length||m.files.some(f=>f.size==null))return -1;
  return m.files.reduce((sum,f)=>sum+Number(f.size),0);
 }
-function resetPage(){page=1;draw();$('resultsScroll').scrollIntoView({block:'start'});}
+function resetPage(){page=1;draw();$('resultsScroll').scrollTop=0;}
 function sortBy(column){
  sortDirection=sortColumn===column?-sortDirection:1;sortColumn=column;resetPage();
 }
-function goPage(n){page=n;draw();$('resultsScroll').scrollIntoView({block:'start'});}
+function goPage(n){page=n;draw();$('resultsScroll').scrollTop=0;}
 function verifyRow(i){
  if(comparisonBusy||refreshingLibraries||transferBusy||remoteTransferBusy)return;
  const plan=data?.id;if(!plan)return;
  comparisonBusy=true;$('compareButton').disabled=true;updateSwapState();
  task(async()=>{
   try{
-   report('Verifying original file checksums — reading both servers, without copying files…');
+   cancelPreview(false);showActivity('Verify files','Checking the original files on both servers without copying them.');report('Checking files…');
    const result=await api('/compare/verify',{id:plan,index:i});
    if(data?.id!==plan)return;
    data.rows[i]=result.row;chosen.delete(i);filePicks.delete(i);draw();
-   report('Checksum verification: '+statusText(result.row));
+   report('File verification: '+statusText(result.row));revealReview();
   }finally{comparisonBusy=false;$('compareButton').disabled=resources.length<2;updateSwapState();}
  });
 }
@@ -784,11 +850,11 @@ function syncSelectedMetadata(){
  comparisonBusy=true;$('compareButton').disabled=true;updateSwapState();
  task(async()=>{
   try{
-   report('Synchronizing movie metadata…');
+   cancelPreview(false);showActivity('Copy dates & watch status','Updating '+indices.length+' selected movie(s) without copying files.');report('Updating movie information…');
    const result=await api('/metadata/sync',{id:plan,indices});
    if(data?.id!==plan)return;
    for(const u of result.updates)data.rows[u.index]=u.row;
-   draw();report(result.results.join('\n'));
+   draw();report(result.results.join('\n'));$('reviewSummary').textContent='Update finished. Review the results below.';revealReview();
   }finally{comparisonBusy=false;$('compareButton').disabled=resources.length<2;updateSwapState();}
  });
 }
@@ -806,10 +872,11 @@ function selectAllFiltered(){
  draw();
 }
 function draw(){
+ if(previewSignature!==null&&previewSignature!==selectionSignature())cancelPreview(false);
  $('metadataSyncButton').hidden=!(data?.rows?.length&&$('mediaType').value==='movie');
  $('optionalSourceButton').hidden=!(data?.rows?.length&&$('mediaType').value==='movie');
  const hasRows=Array.isArray(data?.rows)&&data.rows.length>0;
- for(const id of ['resultFilters','pageSizeControl','resultsScroll','pagination','transferPreviewButton','transferSection'])$(id).hidden=!hasRows;
+ $('resultsSection').hidden=!(data||comparisonStatus);for(const id of ['resultFilters','selectionBar','pageSizeControl','resultsScroll','pagination','transferPreviewButton'])$(id).hidden=!hasRows;$('advancedActions').hidden=!hasRows||$('mediaType').value!=='movie';updateSelectionActions();
  $('collectionButton').hidden=!hasRows||$('mediaType').value!=='movie';
  const el=$('rows'),nav=$('pagination');el.replaceChildren();nav.replaceChildren();visible=[];
  for(const key of ['selected','title','a','b','status']){
@@ -823,7 +890,6 @@ function draw(){
   const a=sortValue(x.r,x.i),b=sortValue(y.r,y.i);
   return sortDirection*(typeof a==='number'?a-b:collator.compare(a,b))||x.i-y.i;
  });
- $('selectAllButton').disabled=!filtered.some(({r,i})=>!chosen.has(i)&&defaultFiles(r).length>0);
  const limit=$('pageSize').value==='all'?Math.max(1,filtered.length):Number($('pageSize').value);
  const pages=Math.max(1,Math.ceil(filtered.length/limit));page=Math.min(Math.max(1,page),pages);
  const start=(page-1)*limit,end=Math.min(start+limit,filtered.length);
@@ -1038,8 +1104,25 @@ $('photoPlayer').addEventListener('load',()=>{$('mediaMessage').textContent='Ori
 $('photoPlayer').addEventListener('error',()=>{if(photoPreview&&mediaBase)$('mediaMessage').textContent='Image format unavailable in this browser.';});
 $('mediaModal').addEventListener('close',()=>{clearTimeout(controlTimer);$('previewStage').classList.remove('controls-idle');if(document.fullscreenElement===$('previewStage'))document.exitFullscreen().catch(()=>{});mediaBase=null;mediaFile=null;playbackModes=[];previewReady=false;previewResume=false;previewOffset=0;pendingDirectSeek=null;previewDragging=false;$('photoPlayer').removeAttribute('src');for(const id of ['mediaPlayer','audioPlayer']){const player=$(id);player.pause();player.removeAttribute('src');player.load();}});
 function selectVisible(){visible.forEach(i=>{const files=defaultFiles(data.rows[i]);if(files.length){chosen.add(i);filePicks.set(i,new Set(files));}});draw();}
-function connectOptionalSource(){if(!data||!chosen.size){report('Compare and select movies first.');return;}openSmbDialog('a');}
-function preview(){task(async()=>{if(!data||!chosen.size)throw Error('Select movies first');if(!storageReady()&&!smbConnections.has(smbSelectionKey())){openSmbDialog('b');return;}$('execute').disabled=true;report('Checking destination files…');job=await api('/preview',{transport:storageReady()?'mounted':'smb',include_subtitles:$('mediaType').value==='movie',id:data.id,indices:[...chosen],files:Object.fromEntries([...chosen].map(i=>[i,[...(filePicks.get(i)||new Set((data.rows[i].a?.files||[]).map((_,n)=>n)))]]))});report(job);$('execute').disabled=false})}let monitoredTransfer=null,activeTransfer=null,transferPollTimer=null,transferPolling=false,transferGeneration=0;
+function connectOptionalSource(){if(!data||!chosen.size){report('Compare the libraries and select items first.');return;}openSmbDialog('a');}
+function preview(){
+ if(previewBusy||transferBusy||remoteTransferBusy||comparisonBusy||!data||!chosen.size)return;
+ if(!storageReady()&&!smbConnections.has(smbSelectionKey())){openSmbDialog('b');return;}
+ const signature=selectionSignature(),plan=data.id;
+ previewBusy=true;updateSwapState();
+ showActivity('4. Review transfer','Checking the destination for existing files…');report('Preparing your transfer…');
+ task(async()=>{
+  try{
+   job=null;previewSignature=null;
+   const result=await api('/preview',{transport:storageReady()?'mounted':'smb',include_subtitles:$('mediaType').value==='movie',id:plan,indices:[...chosen],files:Object.fromEntries([...chosen].map(i=>[i,[...(filePicks.get(i)||new Set((data.rows[i].a?.files||[]).map((_,n)=>n)))]]))});
+   if(!data||data.id!==plan||signature!==selectionSignature()){cancelPreview(false);return;}
+   job=result;previewSignature=signature;
+   const ops=result.ops||[],subtitles=ops.reduce((n,op)=>n+(op.subtitles||[]).length,0);
+   $('reviewSummary').textContent=chosen.size+' selected item(s) · '+(ops.length+subtitles)+' file operation(s) · '+serverName('a')+' → '+serverName('b')+'. Existing identical files will be skipped. Originals will not be deleted.';
+   report(job);$('reviewActions').hidden=false;revealReview();
+  }finally{previewBusy=false;updateSwapState();}
+ });
+}let monitoredTransfer=null,activeTransfer=null,transferPollTimer=null,transferPolling=false,transferGeneration=0;
 const reconciliation=new Map();let reconcileTimer=null;
 function formatBytes(n){
  if(n==null||!Number.isFinite(n))return 'Unknown';
@@ -1062,8 +1145,10 @@ function setTransferBar(id,value,max,complete=false){
 function renderTransfer(j){
  $('transferMore').hidden=j.state==='running'||j.state==='preview';
  const p=j.progress||{},running=j.state==='running';
+ $('transferClose').textContent=running?'Hide progress':'Close';
+ $('transferHideHelp').textContent=running?'You can hide this window. Your transfer will continue in the background.':'';
  $('transferOverall').hidden=Number(p.total||0)<=1;
- $('transferState').textContent=running?'In progress — '+(p.phase||'starting'):j.state;
+ $('transferState').textContent=running?'In progress — '+(p.phase||'starting'):j.state==='completed'?'Transfer complete':j.state==='completed with issues'&&p.total>0&&!p.failed&&p.metadata_failed?'Files transferred — movie information needs attention':j.state==='completed with issues'?'Transfer finished with issues':j.state;
  $('transferCurrent').textContent=p.current?'File '+p.index+' of '+p.total+': '+p.current:'';
  const finished=(p.copied||0)+(p.skipped||0)+(p.failed||0);
  const allProcessed=!running&&p.total>0&&finished>=p.total;
@@ -1072,11 +1157,12 @@ function renderTransfer(j){
  const processed=(p.finished_bytes||0)+(p.bytes||0);
  const overallPercent=setTransferBar('transferTotalBar',processed,p.total_bytes,allProcessed);
  $('transferTotalText').textContent=overallPercent+' · '+formatBytes(processed)+' / '+formatBytes(p.total_bytes)+' known bytes processed'+(p.unknown_sizes?' · estimated; '+p.unknown_sizes+' file(s) with unknown size':'')+' (includes completed skips or failures)';
- $('transferRate').textContent=running&&p.speed>0?formatBytes(p.speed)+'/s · estimated remaining copy time (known bytes): '+formatETA(p.total_bytes==null?NaN:Math.max(0,p.total_bytes-processed)/p.speed):'Copy speed and ETA available while writing data.';
+ $('transferRate').hidden=!(running&&p.speed>0);$('transferRate').textContent=running&&p.speed>0?formatBytes(p.speed)+'/s · estimated remaining copy time (known bytes): '+formatETA(p.total_bytes==null?NaN:Math.max(0,p.total_bytes-processed)/p.speed):'Copy speed and ETA available while writing data.';
  $('transferCounts').textContent='Files: '+(p.total||0)+' total'+(p.media_total!=null?' ('+p.media_total+' media, '+p.subtitle_total+' sidecars/subtitles)':'')+' · '+(p.copied||0)+' copied · '+(p.skipped||0)+' identical/skipped · '+(p.failed||0)+' failed · '+Math.max(0,(p.total||0)-(p.copied||0)-(p.skipped||0)-(p.failed||0))+' remaining';
  $('transferSubs').textContent='External subtitles: '+(p.subtitle_copied||0)+' copied · '+(p.subtitle_skipped||0)+' identical · '+(p.subtitle_failed||0)+' failed';
  $('transferScan').hidden=!p.scan||p.scan==='not requested';
  $('transferScan').textContent=$('transferScan').hidden?'':'Destination library scan: '+p.scan;
+ $('transferMetadata').hidden=p.metadata_total==null;$('transferMetadata').textContent=p.metadata_total==null?'':'Movie information: '+(p.metadata_done||0)+' of '+p.metadata_total+' verified'+(p.metadata_failed?' · '+p.metadata_failed+' need attention':'');
  $('transferDetails').textContent=(p.metadata_total!=null?'Metadata: '+(p.metadata_done||0)+' verified · '+(p.metadata_failed||0)+' failed/pending · '+p.metadata_total+' movies\n\n':'')+(j.log||[]).join('\n');
 }
 async function refreshTransferredRows(id){
@@ -1117,9 +1203,9 @@ async function refreshTransferredRows(id){
 function transferMore(){
  const id=monitoredTransfer;
  $('transferMonitor').close();
- job=null;$('execute').disabled=true;report('');
+ cancelPreview(false);
  page=1;draw();
- $('resultsScroll').scrollIntoView({block:'start',behavior:'smooth'});
+ $('resultsSection').scrollIntoView({block:'start',behavior:'smooth'});
  if(id&&data)refreshTransferredRows(id);
 }
 async function pollTransfer(){
@@ -1130,6 +1216,8 @@ async function pollTransfer(){
   for(const id of ids){
    const j=await api('/job/'+id);
    if(generation!==transferGeneration)return;
+   const entry=[...$('transferHistorySelect').options].find(option=>option.value===id);
+   if(entry&&j.started)entry.textContent=new Date(j.started*1000).toLocaleString()+' — '+j.state;
    if(id===monitoredTransfer)renderTransfer(j);
    if(id===activeTransfer){
     report(j);
@@ -1170,15 +1258,15 @@ async function restoreTransferHistory(){
  }catch(e){}
 }
 function run(){task(async()=>{
- if(transferBusy||swapBusy||comparisonBusy||!job)return;
- if(!confirm('Copy the files listed in this preview? No overwrites.'))return;
+ if(transferBusy||remoteTransferBusy||swapBusy||comparisonBusy||previewBusy||!job||previewSignature!==selectionSignature())return;
+ if(!confirm('Start copying from '+serverName('a')+' to '+serverName('b')+'? Existing files will not be overwritten.'))return;
  const id=job.id;transferBusy=true;updateSwapState();$('execute').disabled=true;
  try{await api('/run',{id});}catch(e){transferBusy=false;updateSwapState();throw e;}
- activeTransfer=id;monitoredTransfer=id;transferGeneration++;$('transferMore').hidden=true;$('transferReconcile').textContent='';
+ previewSignature=null;job=null;showActivity('Transfer activity','View progress or past transfers using Transfer history.');activeTransfer=id;monitoredTransfer=id;transferGeneration++;$('transferMore').hidden=true;$('transferReconcile').textContent='';
  $('transferState').textContent='Starting transfer…';
  await showTransferMonitor(id);
 })}
-function syncCollections(){task(async()=>{if($('mediaType').value!=='movie')throw Error('Collection migration is currently supported for movies only');if(!data||!chosen.size)throw Error('Select movies first');if(!confirm('Merge collection memberships for selected movies on destination?'))return;report(await api('/collections',{id:data.id,indices:[...chosen]}))})}
+function syncCollections(){task(async()=>{if($('mediaType').value!=='movie')throw Error('Collection migration is currently supported for movies only');if(!data||!chosen.size)throw Error('Select movies first');if(!confirm('Add collection memberships for selected movies on the destination?'))return;cancelPreview(false);showActivity('Copy collection memberships');report(await api('/collections',{id:data.id,indices:[...chosen]}));revealReview();})}
 let sessionCheckBusy=false,lastActivitySent=0,sessionRestoring=false;
 function resetSession(message){
  firstComparisonStarted=false;clearTimeout(firstComparisonTimer);

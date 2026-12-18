@@ -1,8 +1,11 @@
-import ast, unittest, tempfile, pathlib, hashlib, os, shutil, re
+import ast, unittest, tempfile, pathlib, hashlib, os, shutil, re, logging
+from types import SimpleNamespace
+from xml.etree import ElementTree as ET
+app=SimpleNamespace(logger=logging.getLogger('test'))
 from pathlib import Path
 # Extract dependency-free functions so core tests can run before Flask installation.
 source=ast.parse(Path(__file__).with_name('app.py').read_text())
-exec(compile(ast.Module(body=[n for n in source.body if isinstance(n,ast.FunctionDef) and n.name in ('digest','mapped','subtitles','copy_verified','movie_file_key','movie_file_match','matches','match_index_keys','normalized_attribute','file_evidence','media_evidence','source_candidates','compare')],type_ignores=[]),'core','exec'))
+exec(compile(ast.Module(body=[n for n in source.body if isinstance(n,ast.FunctionDef) and n.name in ('library_items','comparison_movie_details','digest','mapped','subtitles','copy_verified','movie_file_key','movie_file_match','matches','match_index_keys','normalized_attribute','file_evidence','media_evidence','source_candidates','compare')],type_ignores=[]),'core','exec'))
 class Core(unittest.TestCase):
  def test_copy_skip_conflict(self):
   with tempfile.TemporaryDirectory() as d:
@@ -93,4 +96,34 @@ class Core(unittest.TestCase):
   self.assertFalse(matches(dict(source,edition='Extended',files=[dict(f,sha256='original')]),dict(dest,edition='Theatrical',files=[dict(f,sha256='other')])))
   self.assertFalse(matches(dict(source,files=[dict(f,sha256='original')]),dict(dest,files=[dict(f,sha256='other')])) )
   self.assertEqual(compare([source],[dest,dict(dest,key='3')])[0]['status'],'Ambiguous')
+ def test_batched_movie_inventory(self):
+  def item(n,detail=False):
+   raw=ET.fromstring(f'<Video ratingKey="{n}" title="Movie {n}" addedAt="123" viewCount="1"><Guid id="imdb://{n}"/><Media id="1" videoCodec="h264"><Part id="1" file="/movies/{n}.mkv" size="100"/></Media></Video>')
+   if detail: raw.append(ET.Element('Collection',tag='Favorites'))
+   return SimpleNamespace(ratingKey=n,_data=raw,_autoReload=True)
+  items=[item(n) for n in range(1,86)]
+  class Section:
+   type='movie'
+   def __init__(self): self.calls=[]
+   def all(self,**kwargs): self.page=kwargs['container_size'];return items
+   def fetchItems(self,keys,**kwargs):
+    self.calls.append(keys)
+    return [item(n,True) for n in reversed(keys)]
+  section=Section()
+  self.assertEqual(library_items(section),items)
+  self.assertEqual(section.page,200)
+  result=comparison_movie_details(section,items)
+  self.assertEqual([len(c) for c in section.calls],[40,40,5])
+  self.assertEqual([x.ratingKey for x in result],list(range(1,86)))
+  self.assertTrue(all(not x._autoReload and x._data.find('Collection') is not None for x in result))
+  self.assertTrue(all(x._autoReload for x in items))
+ def test_batch_detail_compatibility_fallback(self):
+  raw=ET.fromstring('<Video ratingKey="1" title="One" addedAt="123" viewCount="1"><Media id="1"><Part id="1" file="/movie.mp4" size="100"/></Media></Video>')
+  original=SimpleNamespace(ratingKey=1,_data=raw,_autoReload=True)
+  class Section:
+   def fetchItems(self,keys,**kwargs): return [SimpleNamespace(ratingKey=1,_data=ET.fromstring('<Video ratingKey="1" title="One"/>'),_autoReload=True)]
+  self.assertIs(comparison_movie_details(Section(),[original])[0],original)
+  class Unsupported:
+   def fetchItems(self,keys,**kwargs): raise ValueError('not supported')
+  self.assertEqual(comparison_movie_details(Unsupported(),[original]),[original])
 if __name__=='__main__': unittest.main()

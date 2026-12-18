@@ -105,7 +105,15 @@ def movie_file_match(a,b):
     if any(f.get('sha256') in hashes for f in files_b if f.get('sha256')): return True
     ea=a.get('edition','').strip().casefold(); eb=b.get('edition','').strip().casefold()
     if ea and eb and ea!=eb: return False
-    same_title=bool(a.get('title')) and a['title'].strip().casefold()==b.get('title','').strip().casefold()
+    def base_title(item):
+        # A filename-derived Plex title may include the edition suffix, while
+        # a matched agent title omits it (e.g. "300 Extended" vs "300").
+        # Only use this normalization in the file-evidence fallback below.
+        title=' '.join(str(item.get('title') or '').casefold().replace('’',"'").split())
+        edition=r"(?:extended(?: cut| edition| version)?|director'?s cut|theatrical(?: cut| edition| version)?|unrated(?: cut| edition| version)?|special edition|collector'?s edition|final cut)"
+        return re.sub(r"(?:\s*[\[(]\s*"+edition+r"\s*[\])]|[\s:–—-]+"+edition+r")\s*$",'',title).rstrip(' :–—-')
+    title_a,title_b=base_title(a),base_title(b)
+    same_title=bool(title_a) and title_a==title_b
     shared_id=bool(set(a.get('ids',[]))&set(b.get('ids',[])))
     if not (same_title or shared_id): return False
     for f in files_a:

@@ -1,4 +1,4 @@
-import ast, unittest, tempfile, pathlib, hashlib, os, shutil
+import ast, unittest, tempfile, pathlib, hashlib, os, shutil, re
 from pathlib import Path
 # Extract dependency-free functions so core tests can run before Flask installation.
 source=ast.parse(Path(__file__).with_name('app.py').read_text())
@@ -76,4 +76,21 @@ class Core(unittest.TestCase):
   self.assertEqual(compare([a],[b])[0]['status'],'Identical')
   different=dict(a,key='3',edition='',ids=['imdb://2'],files=[dict(f,sha256='different')])
   self.assertFalse(matches(a,different))
+ def test_movie_edition_in_title_from_plex(self):
+  f={'filename':'300 (Extended).mp4','size':1610612736,'resolution':'1080','codec':'h264'}
+  source={'edition':'','ids':['imdb://source'],'title':'300','year':2007,'key':'1','files':[f],'collections':[],'summary':'','added':'2020-04-26'}
+  dest=dict(source,key='2',title='300 Extended',year=None,ids=[],added='2026-12-14')
+  for title in ('300 Extended','300 (Extended)','300 - Extended Cut','300: Extended Edition'):
+   candidate=dict(dest,title=title)
+   with self.subTest(title=title):
+    rows=compare([source],[candidate])
+    self.assertEqual(len(rows),1)
+    self.assertEqual(rows[0]['b']['key'],'2')
+    self.assertEqual(rows[0]['status'],'Metadata differs')
+    self.assertEqual(source_candidates(rows[0]),[])
+  for candidate in (dict(dest,title='300 Rise of an Empire'),dict(dest,files=[dict(f,size=f['size']+1)]),dict(dest,files=[dict(f,filename='Other.mp4')])):
+   self.assertEqual(compare([source],[candidate])[0]['status'],'Source only')
+  self.assertFalse(matches(dict(source,edition='Extended',files=[dict(f,sha256='original')]),dict(dest,edition='Theatrical',files=[dict(f,sha256='other')])))
+  self.assertFalse(matches(dict(source,files=[dict(f,sha256='original')]),dict(dest,files=[dict(f,sha256='other')])) )
+  self.assertEqual(compare([source],[dest,dict(dest,key='3')])[0]['status'],'Ambiguous')
 if __name__=='__main__': unittest.main()

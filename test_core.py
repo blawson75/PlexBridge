@@ -2,7 +2,7 @@ import ast, unittest, tempfile, pathlib, hashlib, os, shutil
 from pathlib import Path
 # Extract dependency-free functions so core tests can run before Flask installation.
 source=ast.parse(Path(__file__).with_name('app.py').read_text())
-exec(compile(ast.Module(body=[n for n in source.body if isinstance(n,ast.FunctionDef) and n.name in ('digest','mapped','subtitles','copy_verified','matches','match_index_keys','normalized_attribute','file_evidence','media_evidence','source_candidates','compare')],type_ignores=[]),'core','exec'))
+exec(compile(ast.Module(body=[n for n in source.body if isinstance(n,ast.FunctionDef) and n.name in ('digest','mapped','subtitles','copy_verified','movie_file_key','movie_file_match','matches','match_index_keys','normalized_attribute','file_evidence','media_evidence','source_candidates','compare')],type_ignores=[]),'core','exec'))
 class Core(unittest.TestCase):
  def test_copy_skip_conflict(self):
   with tempfile.TemporaryDirectory() as d:
@@ -54,4 +54,26 @@ class Core(unittest.TestCase):
   self.assertEqual(row['file_differences'][0]['fields'],['bitrate'])
   a['files'][0]['sha256']='a';b['files'][0]['sha256']='a'
   self.assertEqual(compare([a],[b])[0]['status'],'Identical')
+ def test_movie_file_identity_fallback(self):
+  f={'filename':'300 (Extended).mp4','size':1610612736,'resolution':'1080','codec':'h264'}
+  a={'edition':'Extended','ids':['imdb://old'],'title':'300','year':2007,'key':'1','files':[f],'collections':[],'summary':'','added':'2020-04-26'}
+  b=dict(a,key='2',edition='',ids=['tmdb://new'],year=2006,files=[dict(f,filename='300 (Extended).MP4')],added='2026-12-18')
+  row=compare([a],[b])[0]
+  self.assertEqual(row['b']['key'],'2')
+  self.assertEqual(row['status'],'Metadata differs')
+  self.assertEqual(source_candidates(row),[])
+  self.assertEqual(len(compare([a],[b])),1)
+  self.assertTrue(matches(a,b))
+  for other in (dict(b,files=[dict(f,size=f['size']+1)]),dict(b,title='Unrelated'),dict(b,edition='Theatrical'),dict(b,files=[dict(f,filename='Other.mp4')])):
+   self.assertFalse(matches(a,other))
+   self.assertEqual(compare([a],[other])[0]['status'],'Source only')
+  self.assertEqual(compare([a],[b,dict(b,key='3')])[0]['status'],'Ambiguous')
+ def test_movie_file_identity_with_checksums(self):
+  f={'filename':'Movie.mp4','size':100,'sha256':'same'}
+  a={'edition':'Extended','ids':['imdb://1'],'title':'Old title','year':2007,'key':'1','files':[f],'collections':[],'summary':''}
+  b=dict(a,key='2',title='New title',edition='Other',ids=['imdb://2'],files=[dict(f,filename='Renamed.mp4')])
+  self.assertTrue(matches(a,b))
+  self.assertEqual(compare([a],[b])[0]['status'],'Identical')
+  different=dict(a,key='3',edition='',ids=['imdb://2'],files=[dict(f,sha256='different')])
+  self.assertFalse(matches(a,different))
 if __name__=='__main__': unittest.main()

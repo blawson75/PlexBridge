@@ -243,7 +243,7 @@ details[open]>summary{margin-bottom:10px}
 <p id="smbDestination" class="wizard-destination"></p>
 <div id="smbProgress" class="wizard-progress" aria-label="Connection progress"><span id="smbStep1">1. Get started</span><span id="smbStep2">2. Sign in</span><span id="smbStep3">3. Find folder</span><span id="smbStep4">4. Verify</span></div>
 <section class="wizard-page" data-smb-step="1">
-<h3>Find your media folder</h3><p id="smbRoleHelp"></p><p>PlexBridge will try to find the shared folder on your computer or NAS automatically. You may need the username and password you use for that storage, which can be different from Plex.</p><p>No files will be copied until you review and start the transfer.</p>
+<h3>Connect to network storage</h3><p id="smbRoleHelp"></p><p>Choose <strong>Connect to network storage</strong> to find the shared folder on your NAS or computer. Use its storage username and password if asked. You do not need to mount any folders on the PlexBridge computer.</p><p>No files will be copied until you review and start the transfer.</p>
 </section>
 <section class="wizard-page" data-smb-step="2" hidden>
 <h3>Sign in to your network storage</h3><p>Use the account you normally use to open shared folders on the destination NAS or computer. This may be different from your Plex account. <span id="smbAccessHelp">The account needs permission to create files in the destination movie folder.</span></p>
@@ -262,10 +262,10 @@ details[open]>summary{margin-bottom:10px}
 <label><input id="smbEmpty" type="checkbox">I confirm this is the correct destination library folder if it has no sample files.</label>
 </details></section>
 <section class="wizard-page" data-smb-step="4" hidden><h3>Verify the connection</h3><p id="smbVerifyText"></p><p>No movie files will be changed during this check.</p></section>
-<section id="storagePanel" class="wizard-page" data-smb-step="5" hidden><h3>Use already connected folders</h3><p>Select the folder used by each Plex library. PlexBridge will refresh the comparison after connecting.</p><div id="storageFields"></div></section><div id="smbLoginPanel" aria-live="polite" style="padding:10px;border:1px solid #626c79;border-radius:8px;margin:10px 0"><strong>Connection status</strong><div id="smbNetworkStatus"></div><div id="smbLoginStatus"></div><div id="smbShareStatus"></div><div id="smbFolderStatus"></div></div><p id="smbStatus" role="status" aria-live="polite"></p><details id="smbPermissionHelp"><summary>How to fix storage permissions</summary><p>Grant access to the username entered in this wizard, or to a dedicated group containing that account. Do not grant Everyone write access.</p><p><strong>Source:</strong> allow listing folders and reading movie and subtitle files. <strong>Destination:</strong> allow reading, creating folders and files, writing, renaming and removing temporary files. Check permissions on existing subfolders too.</p><p><strong>Synology:</strong> open Control Panel → Shared Folder, select the share, and edit its Permissions. Check the folder's permissions in File Station if necessary.</p><p><strong>Windows:</strong> right-click the shared folder → Properties → Sharing → Advanced Sharing → Permissions. Also check the Security tab for filesystem permissions.</p><p>For other NAS devices, look for Shared Folders, Users or Access Permissions in the administration interface. If you do not administer the storage, ask its administrator to grant the required access. Return here and retry after making changes.</p></details>
+<section id="storagePanel" class="wizard-page" data-smb-step="5" hidden><h3>Use mounted storage folders</h3><p>This option is only for folders already mounted on the computer running PlexBridge, not on your Plex servers. Select the folder used by each library.</p><div id="storageFields"></div></section><div id="smbLoginPanel" aria-live="polite" style="padding:10px;border:1px solid #626c79;border-radius:8px;margin:10px 0"><strong>Connection status</strong><div id="smbNetworkStatus"></div><div id="smbLoginStatus"></div><div id="smbShareStatus"></div><div id="smbFolderStatus"></div></div><p id="smbStatus" role="status" aria-live="polite"></p><details id="smbPermissionHelp"><summary>How to fix storage permissions</summary><p>Grant access to the username entered in this wizard, or to a dedicated group containing that account. Do not grant Everyone write access.</p><p><strong>Source:</strong> allow listing folders and reading movie and subtitle files. <strong>Destination:</strong> allow reading, creating folders and files, writing, renaming and removing temporary files. Check permissions on existing subfolders too.</p><p><strong>Synology:</strong> open Control Panel → Shared Folder, select the share, and edit its Permissions. Check the folder's permissions in File Station if necessary.</p><p><strong>Windows:</strong> right-click the shared folder → Properties → Sharing → Advanced Sharing → Permissions. Also check the Security tab for filesystem permissions.</p><p>For other NAS devices, look for Shared Folders, Users or Access Permissions in the administration interface. If you do not administer the storage, ask its administrator to grant the required access. Return here and retry after making changes.</p></details>
 <p class="wizard-help" id="smbSubtitleHelp">Movie transfers use Plex-exposed external SRT subtitles by default. Connecting source storage is optional and can locate additional adjacent SRT files. Photo XMP support is planned.</p>
 <div class="wizard-actions"><button type="button" onclick="closeSmbWizard()">Cancel</button><button type="button" id="smbBack">Back</button><button class="primary-action" type="submit" id="smbConnect">Continue</button></div>
-<button type="button" class="secondary-action" id="smbSkipSource" hidden>Use Plex subtitles instead</button><button type="button" class="secondary-action" id="smbMounted" onclick="requestStorage(true)">Use already connected folders (advanced)</button>
+<button type="button" class="secondary-action" id="smbSkipSource" hidden>Use Plex subtitles instead</button><button type="button" class="secondary-action" id="smbMounted" onclick="requestStorage(true)">Use folders mounted on the PlexBridge computer (advanced)</button>
 </form></dialog><dialog id="mediaModal" aria-labelledby="mediaTitle" style="background:#242a32;color:#eee;border:1px solid #626c79;border-radius:12px;padding:20px;width:min(900px,90vw);max-height:90vh;overflow:auto">
 <div class="media-modal-heading"><h2 id="mediaTitle">Media preview</h2><button type="button" class="media-close-button" title="Close preview" aria-label="Close preview" onclick="document.getElementById('mediaModal').close()">×</button></div><img id="photoPlayer" alt="Photo preview" hidden style="max-width:100%;max-height:65vh;object-fit:contain"><div id="previewStage" class="preview-stage" tabindex="0" aria-label="Media player"><audio id="audioPlayer" preload="metadata" hidden></audio><video id="mediaPlayer" playsinline preload="metadata"></video><div id="audioBackdrop" hidden aria-hidden="true"><svg viewBox="0 0 24 24" width="64" height="64" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="2"/><path d="M12 5a7 7 0 0 0-7 7m7 7a7 7 0 0 0 7-7"/></svg></div><button id="centerPlay" type="button" onclick="togglePreviewPlayback()" aria-label="Play preview" title="Play preview">▶</button>
 <div id="previewTimeline" class="player-controls" hidden>
@@ -548,7 +548,8 @@ async function requestStorage(fromWizard=false){
  const epoch=smbWizardEpoch;
  storageContext={ctx,epoch,saved:fromWizard?mountedSelection():[],continuePreview:fromWizard};
  $('storageFields').replaceChildren();smbWorking=true;smbWizardPage(5);
- $('smbStatus').textContent='Looking for connected folders…';
+ $('smbStatus').textContent='Looking for folders mounted on the PlexBridge computer…';
+ const missing=[];
  try{
   for(const c of ctx){
    const box=document.createElement('div'),label=document.createElement('label'),input=document.createElement('input'),select=document.createElement('select');
@@ -563,8 +564,9 @@ async function requestStorage(fromWizard=false){
    c.prefix=result.prefix;
    result.candidates.forEach(v=>opt(select,v.path,v.path+' ('+v.type+')'));
    if(result.candidates.length===1){select.value=result.candidates[0].path;input.value=select.value;}
+   if(!result.candidates.length)missing.push(c.k==='a'?'Copy from':'Copy to');
   }
-  $('smbStatus').textContent='Choose the correct folder for each library.';
+  $('smbStatus').textContent=missing.length?'No matching mounted folders found for '+missing.join(' and ')+'. '+(fromWizard?'If your storage is not mounted on the PlexBridge computer, select Back and connect to network storage instead.':'Mounted storage is required for byte-for-byte comparison. Close this window to change your comparison settings.')+' If a folder is mounted but not detected, enter its path manually.':'Choose the correct folder for each library.';
  }catch(e){if(epoch===smbWizardEpoch)$('smbStatus').textContent='Could not find folders: '+e.message;}
  finally{
   if(epoch===smbWizardEpoch&&$('smbDialog').open){smbWorking=false;smbWizardPage(5);$('root_a')?.focus();}
@@ -637,7 +639,7 @@ function smbWizardPage(step){
  $('smbBack').hidden=mounted&&!mountedFromWizard;
  $('smbBack').disabled=smbWorking||step===1;
  $('smbConnect').disabled=smbWorking||step===4;
- $('smbConnect').textContent=mounted?(smbWorking?'Please wait…':mountedFromWizard?'Connect and review files':'Connect and compare'):step===1?'Continue':step===2?'Find my media folder':step===3?'Connect and review files':'Checking connection…';
+ $('smbConnect').textContent=mounted?(smbWorking?'Please wait…':mountedFromWizard?'Connect and review files':'Connect and compare'):step===1?'Connect to network storage':step===2?'Find my media folder':step===3?'Connect and review files':'Checking connection…';
  $('smbMounted').disabled=smbWorking;$('smbSkipSource').disabled=smbWorking;$('smbTestLogin').disabled=smbWorking;
  if(step===2&&!smbWorking){
   const epoch=smbWizardEpoch;

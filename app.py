@@ -91,6 +91,32 @@ def inventory(s,library,section=None,progress=None,items=None):
     app.logger.info('Comparison metadata extraction: %d entries in %.2fs',len(rows),time.monotonic()-started)
     return rows
 
+def movie_file_key(f):
+    name=str(f.get('filename') or '').strip().casefold()
+    size=f.get('size')
+    return ('movie-file',name,size) if name and isinstance(size,int) and size>0 else None
+
+def movie_file_match(a,b):
+    # Plex agents can assign different GUIDs, release years, or omit an edition
+    # even when indexing the same movie. Corroborate the reported file using
+    # either verified bytes or an exact basename/byte length and title/ID.
+    files_a=a.get('files',[]); files_b=b.get('files',[])
+    hashes={f['sha256'] for f in files_a if f.get('sha256')}
+    if any(f.get('sha256') in hashes for f in files_b if f.get('sha256')): return True
+    ea=a.get('edition','').strip().casefold(); eb=b.get('edition','').strip().casefold()
+    if ea and eb and ea!=eb: return False
+    same_title=bool(a.get('title')) and a['title'].strip().casefold()==b.get('title','').strip().casefold()
+    shared_id=bool(set(a.get('ids',[]))&set(b.get('ids',[])))
+    if not (same_title or shared_id): return False
+    for f in files_a:
+        key=movie_file_key(f)
+        if key is None: continue
+        for g in files_b:
+            if key!=movie_file_key(g): continue
+            if f.get('sha256') and g.get('sha256') and f['sha256']!=g['sha256']: continue
+            return True
+    return False
+
 def matches(a,b):
     if a.get('kind','movie')!=b.get('kind','movie'): return False
     if a.get('kind')=='photo':
@@ -100,9 +126,11 @@ def matches(a,b):
         # Keep different album releases and disc/track positions separate.
         fields=('artist','album_artist','album','title','disc','track','year')
         return all(str(a.get(k) or '').strip().casefold()==str(b.get(k) or '').strip().casefold() for k in fields)
-    if a['edition'].casefold()!=b['edition'].casefold(): return False
-    if a['ids'] and b['ids']: return bool(set(a['ids'])&set(b['ids']))
-    return a['title'].casefold()==b['title'].casefold() and a['year']==b['year']
+    if a['edition'].casefold()==b['edition'].casefold():
+        if a['ids'] and b['ids']:
+            if set(a['ids'])&set(b['ids']): return True
+        elif a['title'].casefold()==b['title'].casefold() and a['year']==b['year']: return True
+    return movie_file_match(a,b)
 def normalized_attribute(f,key):
     value=str(f.get(key) or '').strip().casefold()
     if key=='resolution':
@@ -158,7 +186,12 @@ def match_index_keys(item):
         fields=('artist','album_artist','album','title','disc','track','year')
         return [('track',)+tuple(str(item.get(k) or '').strip().casefold() for k in fields)]
     edition=item['edition'].casefold()
-    return [('title',edition,item['title'].casefold(),item['year'])]+[('id',edition,g) for g in item['ids']]
+    keys=[('title',edition,item['title'].casefold(),item['year'])]+[('id',edition,g) for g in item['ids']]
+    for f in item.get('files',[]):
+        if f.get('sha256'): keys.append(('movie-sha256',f['sha256']))
+        key=movie_file_key(f)
+        if key: keys.append(key)
+    return keys
 
 def compare(a,b,progress=None):
     result=[]; used=set()
@@ -686,18 +719,18 @@ def find_metadata_target(server,section,source_row,expected):
     # to locate the transferred item even when Plex agents choose different titles.
     found=section.search(title=source_row['title'])
     candidates=inventory(server,section.title,section,items=found)
-    matched=[m for m in candidates if matches(source_row,m)]
+    def contains_expected(candidate):
+        return all(any(f['filename'].casefold()==ntpath.basename(path).casefold() and f['size']==size
+                       for f in candidate['files']) for path,size in expected)
+    matched=[m for m in candidates if matches(source_row,m) and contains_expected(m)]
     if not matched:
         # Fallback: find by actual published filename and size, retaining identity checks.
         for item in section.all():
             if not any(ntpath.basename(str(part.file).replace('/','\\')).casefold()==ntpath.basename(path).casefold() and getattr(part,'size',None)==size for media in item.media for part in media.parts for path,size in expected): continue
             candidate=inventory(server,section.title,section,items=[item])[0]
-            if matches(source_row,candidate): matched.append(candidate)
+            if matches(source_row,candidate) and contains_expected(candidate): matched.append(candidate)
     if len(matched)!=1: return None
-    candidate=matched[0]
-    if not all(any(f['filename'].casefold()==ntpath.basename(path).casefold() and f['size']==size
-                   for f in candidate['files']) for path,size in expected): return None
-    return connect(server).fetchItem(int(candidate['key']))
+    return connect(server).fetchItem(int(matched[0]['key']))
 
 def plan_owned(plan):
     q,rows=PLANS[plan]

@@ -126,11 +126,56 @@ class Core(unittest.TestCase):
   row={'a':{'files':[f]},'b':None,'status':'Source only','source_candidates':[0]}
   ns=check_destination_paths.__globals__
   ns['relative_path']=lambda path,prefix: ['Aladdin.mkv']
-  dest=SimpleNamespace(path=lambda parts:parts[0],exists=lambda path:True,size=lambda path:100)
+  dest=SimpleNamespace(root='share',path=lambda parts:parts[0],exists=lambda path:True,probe_file=lambda path:100)
   check_destination_paths([row],{'destination':dest,'source_prefix':'/movies'})
   self.assertEqual(row['status'],'Destination file present')
   self.assertEqual(row['present_unverified'],[0])
   self.assertEqual(row['source_candidates'],[])
+ def test_comparison_classifies_missing_conflict_and_unchecked(self):
+  files=[{'filename':name,'size':100,'plex_path':'/movies/'+name} for name in ('present.mkv','missing.mkv','conflict.mkv','denied.mkv','after.mkv')]
+  def row(): return {'a':{'files':files},'b':None,'status':'Source only','source_candidates':list(range(len(files)))}
+  r=row()
+  summary=check_destination_paths([r])
+  self.assertEqual(r['status'],'Storage not checked')
+  self.assertEqual(r['source_candidates'],[])
+  self.assertEqual(r['unchecked_candidates'],list(range(5)))
+  self.assertFalse(summary['connected'])
+  calls=[]
+  def inspect(f):
+   name=f['filename'];calls.append(name)
+   if name=='denied.mkv': raise PermissionError()
+   return {'present.mkv':100,'missing.mkv':None,'conflict.mkv':99}[name]
+  r=row()
+  summary=check_destination_paths([r],inspect=inspect)
+  self.assertEqual(r['source_candidates'],[1])
+  self.assertEqual(r['present_unverified'],[0])
+  self.assertEqual(r['conflict_candidates'],[2])
+  self.assertEqual(r['unchecked_candidates'],[3,4])
+  self.assertEqual(calls,['present.mkv','missing.mkv','conflict.mkv','denied.mkv'])
+  self.assertTrue(summary['interrupted'])
+  self.assertEqual(summary['unchecked'],2)
+ def test_conflicting_file_is_not_missing(self):
+  f={'filename':'movie.mkv','size':100,'plex_path':'/movies/movie.mkv'}
+  r={'a':{'files':[f]},'b':None,'status':'Source only','source_candidates':[0]}
+  check_destination_paths([r],inspect=lambda f:99)
+  self.assertEqual(r['status'],'Destination file conflict')
+  self.assertEqual(r['source_candidates'],[])
+  self.assertEqual(r['conflict_candidates'],[0])
+ def test_smb_probe_missing_vs_permission(self):
+  tree=ast.parse(Path(__file__).with_name('smb_storage.py').read_text())
+  cls=next(n for n in tree.body if isinstance(n,ast.ClassDef) and any(isinstance(m,ast.FunctionDef) and m.name=='probe_file' for m in n.body))
+  method=next(m for m in cls.body if isinstance(m,ast.FunctionDef) and m.name=='probe_file')
+  import errno,stat
+  ns={'errno':errno,'stat':stat}
+  exec(compile(ast.Module(body=[method],type_ignores=[]),'probe_file','exec'),ns)
+  def missing(*args,**kw): raise FileNotFoundError(errno.ENOENT,'missing')
+  def denied(*args,**kw): raise PermissionError(errno.EACCES,'denied')
+  obj=SimpleNamespace(client=SimpleNamespace(stat=missing),kw={})
+  self.assertIsNone(ns['probe_file'](obj,'missing'))
+  obj.client.stat=denied
+  with self.assertRaises(PermissionError): ns['probe_file'](obj,'denied')
+  obj.client.stat=lambda *a,**k:SimpleNamespace(st_mode=stat.S_IFREG,st_size=100)
+  self.assertEqual(ns['probe_file'](obj,'existing'),100)
  def test_smb_existing_target_no_write(self):
   tree=ast.parse(Path(__file__).with_name('smb_storage.py').read_text())
   cls=next(n for n in tree.body if isinstance(n,ast.ClassDef) and any(isinstance(m,ast.FunctionDef) and m.name=='publish' for m in n.body))
@@ -176,3 +221,4 @@ class Core(unittest.TestCase):
    def fetchItems(self,keys,**kwargs): raise ValueError('not supported')
   self.assertEqual(comparison_movie_details(Unsupported(),[original]),[original])
 if __name__=='__main__': unittest.main()
+

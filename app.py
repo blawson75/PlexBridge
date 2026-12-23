@@ -119,7 +119,7 @@ def comparison_movie_details(section,items,batch_size=40):
     app.logger.info('Comparison movie detail batches: %d requests, %d item fallbacks',batches,fallbacks)
     return hydrated
 
-def inventory(s,library,section=None,progress=None,items=None,batch_details=False):
+def inventory(s,library,section=None,progress=None,items=None,batch_details=False,database_only=False):
     section=section if section is not None else connect(s).library.section(library)
     rows=[]
     started=time.monotonic()
@@ -132,8 +132,8 @@ def inventory(s,library,section=None,progress=None,items=None,batch_details=Fals
         files=[]
         for media in m.media:
             for part in media.parts:
-                p=mapped(part.file,s) if s.get('root') else None
-                files.append({'part_id':str(part.id), 'plex_path':part.file, 'duration':getattr(part,'duration',None) or getattr(media,'duration',None), 'filename':str(part.file or '').replace('\\','/').rsplit('/',1)[-1],'path':str(p) if p else None,'size':(p.stat().st_size if p.is_file() else None) if p else getattr(part,'size',None),'resolution':getattr(media,'videoResolution',None),'codec':getattr(media,'videoCodec',None),'audio':getattr(media,'audioCodec',None),'bitrate':getattr(media,'bitrate',None),'container':getattr(media,'container',None),'width':getattr(media,'width',None),'height':getattr(media,'height',None),'sample_rate':next((getattr(st,'samplingRate',None) for st in getattr(part,'streams',[]) if getattr(st,'streamType',None)==2),None),'bit_depth':next((getattr(st,'bitDepth',None) for st in getattr(part,'streams',[]) if getattr(st,'streamType',None)==2),None)})
+                p=(Path(s['root']).joinpath(*relative_path(part.file,s['prefix'])) if database_only else mapped(part.file,s)) if s.get('root') else None
+                files.append({'part_id':str(part.id), 'plex_path':part.file, 'duration':getattr(part,'duration',None) or getattr(media,'duration',None), 'filename':str(part.file or '').replace('\\','/').rsplit('/',1)[-1],'path':str(p) if p else None,'size':(p.stat().st_size if p.is_file() else None) if p and not database_only else getattr(part,'size',None),'resolution':getattr(media,'videoResolution',None),'codec':getattr(media,'videoCodec',None),'audio':getattr(media,'audioCodec',None),'bitrate':getattr(media,'bitrate',None),'container':getattr(media,'container',None),'width':getattr(media,'width',None),'height':getattr(media,'height',None),'sample_rate':next((getattr(st,'samplingRate',None) for st in getattr(part,'streams',[]) if getattr(st,'streamType',None)==2),None),'bit_depth':next((getattr(st,'bitDepth',None) for st in getattr(part,'streams',[]) if getattr(st,'streamType',None)==2),None)})
                 if section.type=='movie':
                     raw=getattr(part,'_data',None)
                     files[-1]['external_subtitles']=plex_subtitle_candidates(part) if raw is not None and raw.findall('Stream') else None
@@ -265,7 +265,7 @@ def match_index_keys(item):
         if key: keys.append(key)
     return keys
 
-def compare(a,b,progress=None):
+def compare(a,b,progress=None,check_sidecars=False):
     result=[]; used=set()
     index={}
     for j,y in enumerate(b):
@@ -286,7 +286,7 @@ def compare(a,b,progress=None):
             status,_,details=media_evidence(x['files'],y['files'])
             if tentative: status='Needs verification'
             if status in ('Probable match','Identical'):
-                if all(f.get('path') for f in x['files']+y['files']) and sorted((p.name[len(Path(f['path']).stem):],p.stat().st_size) for f in x['files'] for p in subtitles(Path(f['path'])))!=sorted((p.name[len(Path(f['path']).stem):],p.stat().st_size) for f in y['files'] for p in subtitles(Path(f['path']))): status='Subtitle differences'
+                if check_sidecars and all(f.get('path') for f in x['files']+y['files']) and sorted((p.name[len(Path(f['path']).stem):],p.stat().st_size) for f in x['files'] for p in subtitles(Path(f['path'])))!=sorted((p.name[len(Path(f['path']).stem):],p.stat().st_size) for f in y['files'] for p in subtitles(Path(f['path']))): status='Subtitle differences'
                 elif x['collections']!=y['collections'] or x['summary']!=y['summary'] or x.get('watched')!=y.get('watched') or x.get('added')!=y.get('added'): status='Metadata differs'
         result.append({'a':x,'b':y,'status':status,'file_differences':details if y else [],'identity_unconfirmed':bool(tentative and y)})
         if progress and ((i+1)%25==0 or i+1==len(a)): progress(i+1,len(a))
@@ -466,97 +466,24 @@ def storage_detect():
 @app.post('/server')
 def add():
     raise ValueError('Manual token registration is disabled. Sign in with Plex and choose an owned server.')
-def apply_verified_destinations(rows,q,config,jobs):
-    # Remember successful copies/verified skips for this session and connection
-    # only. Re-stat the actual path; never claim current checksum identity from
-    # cached evidence or assume an unindexed file is a Plex library entry.
-    known={}
+def mark_previous_transfers(rows,q,jobs):
+    known=set()
     for job in jobs:
-        if job.get('smb') is not config or job.get('state') not in ('completed','completed with issues'): continue
+        if job.get('state') not in ('completed','completed with issues'): continue
         if any(job['q'].get(k)!=q.get(k) for k in ('a','b','al','bl')): continue
         for n,op in enumerate(job['ops']):
-            result=job.get('outcomes',{}).get(n,{})
-            if op.get('sidecar') or result.get('result') not in ('copied','identical'): continue
-            known[(op.get('rating_key'),op.get('part_id'),op.get('src'),op.get('size'))]=result.get('actual')
-    destination=config['destination']
+            if op.get('sidecar') or job.get('outcomes',{}).get(n,{}).get('result') not in ('copied','identical'): continue
+            if op.get('rating_key') and op.get('part_id'):
+                known.add((op['rating_key'],op['part_id'],op.get('src'),op.get('size')))
     for row in rows:
         a=row.get('a')
-        if not a: continue
-        present=[]
-        for fi in row.get('source_candidates',[]):
-            f=a['files'][fi]
-            path=known.get((a['key'],f.get('part_id'),f.get('plex_path'),f.get('size')))
-            if not path: continue
-            try:
-                if destination.exists(path) and destination.size(path)==f.get('size'): present.append(fi)
-            except Exception: continue
-        if present:
-            row['source_candidates']=[fi for fi in row['source_candidates'] if fi not in present]
-            row['awaiting_scan']=present
-            if row['status']!='Ambiguous': row['status']='Awaiting Plex library scan'
-
-def check_destination_paths(rows,config=None,inspect=None):
-    # An absent Plex entry is not evidence that its original file is absent.
-    # Probe only unmatched paths; do not read or copy gigabytes during comparison.
-    if config:
-        destination=config['destination']
-        try:
-            if not destination.exists(destination.root): config=None
-        except Exception: config=None
-        if config:
-            def inspect(f):
-                path=destination.path(relative_path(f['plex_path'],config['source_prefix']))
-                return destination.probe_file(path)
-    unavailable=False
-    for row in rows:
-        if not row.get('a'): continue
-        present=[]; missing=[]; unchecked=[]; conflicts=[]
-        for fi in row.get('source_candidates',[]):
-            f=row['a']['files'][fi]
-            if row['status']=='Ambiguous' or inspect is None or unavailable:
-                unchecked.append(fi);continue
-            try:
-                size=inspect(f)
-                if size is None: missing.append(fi)
-                elif size==f.get('size') and isinstance(size,int) and size>0: present.append(fi)
-                else: conflicts.append(fi)
-            except ValueError:
-                # Outside the configured library path; not verifiable.
-                unchecked.append(fi)
-            except Exception:
-                # Stop probing a broken/denied connection. Never report these as missing.
-                unavailable=True;unchecked.append(fi)
-        row['source_candidates']=missing
-        row['present_unverified']=sorted(set(row.get('present_unverified',[])+present))
-        row['unchecked_candidates']=unchecked
-        row['conflict_candidates']=conflicts
-        if row['status']=='Ambiguous': continue
-        if not missing:
-            if unchecked: row['status']='Storage not checked'
-            elif conflicts: row['status']='Destination file conflict'
-            elif row.get('awaiting_scan'): row['status']='Awaiting Plex library scan'
-            elif present: row['status']='Destination file present'
-    return {'unchecked':sum(len(r.get('unchecked_candidates',[])) for r in rows if r['status']!='Ambiguous'),
-            'connected':inspect is not None,'interrupted':unavailable}
-
-def check_movie_storage(rows,q,src,dst,owner,source_locations=None):
-    config=SMB_DESTINATIONS.get(smb_key(owner,q))
-    if config and config.get('source_id')==q['a'] and config.get('source_library')==q['al']:
-        if not q.get('exact'): apply_verified_destinations(rows,q,config,JOBS.values())
-        return check_destination_paths(rows,config)
-    if dst.get('root'):
-        if source_locations is None:
-            source_locations=connect(src).library.section(q['al']).locations
-        if len(source_locations)==1:
-            root=Path(dst['root']).resolve()
-            if root.is_dir():
-                def inspect(f):
-                    path=mapped(f['plex_path'],{'prefix':source_locations[0],'root':str(root)})
-                    try: info=path.stat()
-                    except FileNotFoundError: return None
-                    return info.st_size if stat.S_ISREG(info.st_mode) else -1
-                return check_destination_paths(rows,inspect=inspect)
-    return check_destination_paths(rows)
+        if not a or row['status']=='Ambiguous': continue
+        previous=[i for i in row.get('source_candidates',[]) if
+                  (a['key'],a['files'][i].get('part_id'),a['files'][i].get('plex_path'),a['files'][i].get('size')) in known]
+        if previous:
+            row['source_candidates']=[i for i in row['source_candidates'] if i not in previous]
+            row['awaiting_scan']=previous
+            if not row['source_candidates']: row['status']='Awaiting Plex library scan'
 
 def compare_request(q,owner,progress):
     if running_transfer(owner): raise ValueError('Wait for the active transfer to finish before comparing')
@@ -569,7 +496,7 @@ def compare_request(q,owner,progress):
         started=time.monotonic()
         section=connect(server).library.section(library)
         app.logger.info('Comparison %s ownership and library lookup: %.2fs',side,time.monotonic()-started)
-        items=inventory(server,library,section,batch_details=True)
+        items=inventory(server,library,section,batch_details=True,database_only=not q.get('exact'))
         app.logger.info('Comparison %s library ready: %d entries in %.2fs',side,len(items),time.monotonic()-started)
         return section.type,items,section.locations
     with ThreadPoolExecutor(max_workers=2) as pool:
@@ -608,13 +535,11 @@ def compare_request(q,owner,progress):
     for r in rows:
         r['source_candidates']=source_candidates(r,bool(q.get('exact')))
         annotate_subtitles(r)
-    storage_check=None
-    if ta=='movie':
-        progress('Checking destination file presence')
-        storage_check=check_movie_storage(rows,q,sa,sb,owner,source_locations)
+    if ta=='movie' and not q.get('exact'):
+        mark_previous_transfers(rows,q,JOBS.values())
     progress('Preparing comparison results')
     key=secrets.token_hex(12); PLANS[key]=(q,rows)
-    response=jsonify(id=key,rows=rows,counts={'a':len(a),'b':len(b)},storage_check=storage_check)
+    response=jsonify(id=key,rows=rows,counts={'a':len(a),'b':len(b)})
     app.logger.info('Comparison result preparation: %.2fs',time.monotonic()-started)
     return response
 @app.post('/compare')
@@ -889,29 +814,175 @@ def sync_movie_metadata(source,destination):
         if actual[field]!=wanted[field]: errors.append(field+' verification mismatch: expected '+str(wanted[field])+', got '+str(actual[field]))
     return errors
 
-def find_metadata_target(server,section,source_row,expected):
-    # Avoid exact title search and full inventory extraction: use Plex file parts
-    # to locate the transferred item even when Plex agents choose different titles.
+def published_plex_path(job,server,section,path):
+    if job.get('smb'):
+        config=job['smb']
+        root=config['destination'].root
+        relative=ntpath.relpath(path,root).replace('\\','/')
+        if relative=='..' or relative.startswith('../'): raise ValueError('Published file outside selected share')
+        prefix=config['destination_prefix']
+    else:
+        relative=Path(path).resolve().relative_to(Path(server['root']).resolve()).as_posix()
+        prefix=server['prefix']
+    if not any(diagnostic_path(location)==diagnostic_path(prefix) for location in section.locations):
+        raise ValueError('Destination library location changed')
+    return diagnostic_path(str(prefix).replace('\\','/').rstrip('/')+'/'+relative)
+
+def recognized_target_key(items,expected):
+    # Only a unique record whose complete set of parts matches the verified
+    # published paths is safe for automatic metadata edits. A merged Plex
+    # record containing unrelated media is deliberately left for manual review.
+    wanted=set(expected)
+    if not wanted: return None
+    keys=set()
+    for item in items:
+        parts={(diagnostic_path(p.file),getattr(p,'size',None)) for m in item.media for p in m.parts}
+        if parts & wanted:
+            if parts!=wanted: return None
+            keys.add(str(item.ratingKey))
+    return next(iter(keys)) if len(keys)==1 else None
+
+def find_metadata_target(server,section,source_row,expected,job,inventory_cache):
+    paths=[(published_plex_path(job,server,section,path),size) for path,size in expected]
+    # Search the affected title first; when Plex chose a different title,
+    # share one metadata-only inventory across all pending movies in this poll.
     found=section.search(title=source_row['title'])
-    candidates=inventory(server,section.title,section,items=found)
-    def contains_expected(candidate):
-        return all(any(f['filename'].casefold()==ntpath.basename(path).casefold() and f['size']==size
-                       for f in candidate['files']) for path,size in expected)
-    matched=[m for m in candidates if matches(source_row,m) and contains_expected(m)]
-    if not matched:
-        # Fallback: find by actual published filename and size, retaining identity checks.
-        for item in section.all():
-            if not any(ntpath.basename(str(part.file).replace('/','\\')).casefold()==ntpath.basename(path).casefold() and getattr(part,'size',None)==size for media in item.media for part in media.parts for path,size in expected): continue
-            candidate=inventory(server,section.title,section,items=[item])[0]
-            if matches(source_row,candidate) and contains_expected(candidate): matched.append(candidate)
-    if len(matched)!=1: return None
-    return connect(server).fetchItem(int(matched[0]['key']))
+    key=recognized_target_key(found,paths)
+    if key is None:
+        if 'items' not in inventory_cache: inventory_cache['items']=library_items(section)
+        key=recognized_target_key(inventory_cache['items'],paths)
+    if key is None: return None
+    target=connect(server).fetchItem(int(key))
+    if str(target.librarySectionID)!=str(section.key) or recognized_target_key([target],paths)!=key: return None
+    return target
 
 def plan_owned(plan):
     q,rows=PLANS[plan]
     src,dst=SERVERS[q['a']],SERVERS[q['b']]
     if any(s['owner']!=session.get('owner') for s in (src,dst)): abort(403)
     return q,rows,src,dst
+
+def diagnostic_path(path):
+    # Windows Plex paths are case insensitive; Linux NAS paths are not.
+    value=str(path).replace('\\','/').rstrip('/')
+    return value.casefold() if re.match(r'^[A-Za-z]:/|^//',value) else value
+
+def isolated_test_section(section,sections):
+    if section.title!='PlexBridge Test' or section.type!='movie' or len(section.locations)!=1:
+        return False
+    root=diagnostic_path(section.locations[0])
+    if root.split('/')[-1].casefold()!='plexbridge-test': return False
+    for other in sections:
+        if str(other.key)==str(section.key): continue
+        for location in other.locations:
+            path=diagnostic_path(location)
+            if path==root or path.startswith(root+'/') or root.startswith(path+'/'):
+                return False
+    return True
+
+def diagnostic_fixture(rows,index):
+    if type(index) is not int or not 0<=index<len(rows): raise ValueError('Select one source movie')
+    source=rows[index].get('a')
+    if not source or source.get('kind')!='movie' or len(source['files'])!=1:
+        raise ValueError('Select one movie with exactly one media file')
+    return source,source['files'][0]
+
+@app.post('/diagnostics/destination')
+def diagnose_destination():
+    q,rows,src,dst=plan_owned(request.json['id'])
+    owner=session.get('owner')
+    source,f=diagnostic_fixture(rows,request.json.get('index'))
+    key=(owner,'destination-diagnostic')
+    with LOCK:
+        if running_transfer(owner) or any(k[0]==owner for k in COMPARISONS): raise ValueError('Wait for active operations')
+        COMPARISONS[key]=True
+    checks=[]
+    def record(name,state,detail): checks.append(dict(name=name,state=state,detail=detail))
+    try:
+        sp,dp=connect(src),connect(dst)
+        sl,dl=sp.library.section(q['al']),dp.library.section(q['bl'])
+        record('Plex server access','pass','Both selected Plex servers and libraries responded.')
+        si=sp.fetchItem(int(source['key']))
+        if str(si.librarySectionID)!=str(sl.key) or not any(str(p.id)==f['part_id'] and p.file==f['plex_path'] for m in si.media for p in m.parts):
+            raise ValueError('Source movie changed; compare again')
+        record('Source movie','pass',f['filename'])
+        if len(sl.locations)!=1 or len(dl.locations)!=1: raise ValueError('A single folder per library is required for this diagnostic')
+        parts=relative_path(f['plex_path'],sl.locations[0])
+        plex_path=diagnostic_path(str(dl.locations[0]).replace('\\','/').rstrip('/')+'/'+ '/'.join(parts))
+        matches_by_path=[]
+        for item in library_items(dl):
+            if any(diagnostic_path(p.file)==plex_path for m in item.media for p in m.parts):
+                matches_by_path.append(item)
+        if len(matches_by_path)==1:
+            di=dp.fetchItem(int(matches_by_path[0].ratingKey))
+            record('Destination Plex recognition','pass',di.title)
+            a,b=movie_metadata(si),movie_metadata(di)
+            record('Date added','pass' if a['added'] is not None and a['added']==b['added'] else 'fail','Matches source' if a['added'] is not None and a['added']==b['added'] else 'Does not match source')
+            record('Watched status','pass' if a['watched']==b['watched'] else 'fail','Matches source' if a['watched']==b['watched'] else 'Does not match source')
+        else:
+            record('Destination Plex recognition','fail','No unique Plex entry at the expected file path.')
+            record('Movie metadata','not tested','A unique destination Plex entry is required.')
+        config=SMB_DESTINATIONS.get(smb_key(owner,q))
+        if config and config.get('source_id')==q['a'] and config.get('source_library')==q['al']:
+            destination=config['destination']
+            if not destination.exists(destination.root): raise ValueError('Destination folder is inaccessible; reconnect')
+            path=destination.path(parts);size=destination.probe_file(path)
+            hash_target=lambda:destination.digest(path)
+        elif dst.get('root'):
+            root=Path(dst['root']).resolve()
+            if not root.is_dir(): raise ValueError('Mounted destination folder is inaccessible')
+            path=mapped(f['plex_path'],{'prefix':sl.locations[0],'root':str(root)})
+            try:
+                info=path.stat();size=info.st_size if stat.S_ISREG(info.st_mode) else -1
+            except FileNotFoundError: size=None
+            hash_target=lambda:digest(path)
+        else:
+            record('Destination storage','not tested','Connect the destination folder first.')
+            return jsonify(checks=checks)
+        record('Destination storage','pass','Connected folder responded to a file check.')
+        record('Physical file','pass' if size is not None and size>=0 else 'fail','File exists at expected path' if size is not None and size>=0 else 'No regular file at expected path')
+        same_size=isinstance(size,int) and size>0 and size==f.get('size')
+        record('File size','pass' if same_size else 'fail','Byte lengths match' if same_size else 'Missing or different byte length')
+        if request.json.get('checksum') is True and same_size:
+            h=hashlib.sha256(); count=0
+            op={'rating_key':source['key'],'part_id':f['part_id'],'src':f['plex_path']}
+            for chunk in original_stream(src,op): h.update(chunk);count+=len(chunk)
+            same=count==size and h.hexdigest()==hash_target()
+            record('SHA-256','pass' if same else 'fail','Identical original bytes' if same else 'File contents differ')
+        else: record('SHA-256','not tested','Enable full checksum verification and ensure the file exists with matching size.')
+        return jsonify(checks=checks)
+    except Exception as e:
+        record('Live diagnostic','fail',str(e) if isinstance(e,ValueError) else type(e).__name__)
+        return jsonify(checks=checks)
+    finally:
+        with LOCK: COMPARISONS.pop(key,None)
+
+@app.post('/diagnostics/test-plan')
+def validate_live_test():
+    q,rows,src,dst=plan_owned(request.json['id'])
+    owner=session.get('owner')
+    if running_transfer(owner) or any(k[0]==owner for k in COMPARISONS): raise ValueError('Wait for active operations')
+    source,f=diagnostic_fixture(rows,request.json.get('index'))
+    if request.json.get('confirm') is not True: raise ValueError('Confirm the isolated test libraries')
+    sp,dp=connect(src),connect(dst)
+    sl,dl=sp.library.section(q['al']),dp.library.section(q['bl'])
+    if sp.machineIdentifier==dp.machineIdentifier or not isolated_test_section(sl,sp.library.sections()) or not isolated_test_section(dl,dp.library.sections()):
+        raise ValueError('Both servers must have an isolated movie library named PlexBridge Test, in a folder named plexbridge-test, not shared with any other library.')
+    if not isinstance(f.get('size'),int) or not 0<f['size']<=100*1024*1024:
+        raise ValueError('Use a small test movie (100 MiB maximum)')
+    if not source.get('added'): raise ValueError('Test source has no date added')
+    config=SMB_DESTINATIONS.get(smb_key(owner,q))
+    if not config or config.get('source_id')!=q['a'] or config.get('source_library')!=q['al']:
+        raise ValueError('Connect the dedicated destination test folder using SMB first')
+    dest=config['destination']
+    if dest.root.replace('\\','/').rstrip('/').split('/')[-1].casefold()!='plexbridge-test':
+        raise ValueError('The connected SMB folder must also be named plexbridge-test')
+    if diagnostic_path(config['source_prefix'])!=diagnostic_path(sl.locations[0]):
+        raise ValueError('Source test folder mapping changed; reconnect SMB')
+    if library_items(dl) or dest.client.listdir(dest.root,**dest.kw):
+        raise ValueError('Use an empty destination test library and folder for the initial copy. Test files are retained after the run; empty the dedicated folder yourself for another run.')
+    relative_path(f['plex_path'],sl.locations[0])
+    return jsonify(ok=True,source_key=source['key'],filename=f['filename'])
 
 @app.post('/compare/verify')
 def verify_comparison_row():
@@ -941,7 +1012,7 @@ def verify_comparison_row():
         updated=compare([fresh[0]],[fresh[1]])[0]
         updated['source_candidates']=source_candidates(updated,True)
         updated['media_verified']=bool(fresh[0]['files'] and sorted(f['sha256'] for f in fresh[0]['files'])==sorted(f['sha256'] for f in fresh[1]['files']))
-        if updated['a'].get('kind','movie')=='movie': check_movie_storage([updated],q,src,dst,owner)
+        if updated['a'].get('kind','movie')=='movie': mark_previous_transfers([updated],q,JOBS.values())
         annotate_subtitles(updated)
         rows[i]=updated
         return jsonify(index=i,row=updated)
@@ -978,7 +1049,7 @@ def sync_selected_metadata():
                 live_b=inventory(dst,q['bl'],section,items=[target])[0]
                 fresh=compare([live_a],[live_b])[0]
                 fresh['source_candidates']=source_candidates(fresh)
-                check_movie_storage([fresh],q,src,dst,owner)
+                mark_previous_transfers([fresh],q,JOBS.values())
                 annotate_subtitles(fresh);rows[i]=fresh;updates.append({'index':i,'row':fresh})
                 results.append(a['title']+': '+('; '.join(errors) if errors else 'Date added and watched status verified'))
             except Exception as e:
@@ -1108,7 +1179,7 @@ def smb_connect():
         return jsonify(connected=True,root=config.root)
     key=smb_key(owner,q)
     previous=SMB_DESTINATIONS.get(key)
-    SMB_DESTINATIONS[key]={'destination':config,'source_prefix':source.locations[0],'source_id':q['a'],'source_library':q['al']}
+    SMB_DESTINATIONS[key]={'destination':config,'source_prefix':source.locations[0],'destination_prefix':target.locations[0],'source_id':q['a'],'source_library':q['al']}
     if previous: previous['destination'].close()
     return jsonify(connected=True,root=config.root,source_prefix=source.locations[0],destination_prefix=target.locations[0])
 
@@ -1187,13 +1258,22 @@ def plex_subtitle_bytes(server,op,sub):
         raise ValueError('Plex did not return valid SRT content')
     return raw
 
+def destination_parts_by_size(rows):
+    index={}
+    for row in rows:
+        for f in (row.get('b') or {}).get('files',[]):
+            if isinstance(f.get('size'),int) and f.get('plex_path'):
+                index.setdefault(f['size'],set()).add(f['plex_path'])
+    return index
+
 def smb_preview(q,rows,src,dst,config):
     destination=config['destination']
     source_config=SMB_SOURCES.get(smb_source_key(session.get('owner'),q)) if request.json.get('include_subtitles') else None
     include_subtitles=request.json.get('include_subtitles',True)
     plex_source=connect(src) if include_subtitles and not source_config else None
     items={}
-    ops=[]; warnings=['Duplicate checks use SHA-256 during execution; existing files are never overwritten.']
+    indexed=destination_parts_by_size(rows)
+    ops=[]; warnings=['Duplicate checks use expected paths and same-size Plex-indexed files; existing files are never overwritten.']
     if include_subtitles and not source_config: warnings.append('Source share is optional. Plex-exposed external SRT streams will be attempted; unexposed or unavailable subtitles cannot be copied without source storage.')
     if not include_subtitles: warnings.append('External subtitle copying disabled.')
     warnings.append('XMP sidecars are not yet supported in direct SMB mode.')
@@ -1206,6 +1286,12 @@ def smb_preview(q,rows,src,dst,config):
             if f.get('size') is None: warnings.append('Unknown source size: '+f['filename']);continue
             target=destination.path(relative_path(f['plex_path'],config['source_prefix']))
             op={'src':f['plex_path'],'dst':target,'action':'verify or copy','rating_key':a['key'],'part_id':f['part_id'],'row_index':i,'file_index':fi,'size':f['size'],'subtitles':[]}
+            op['duplicate_candidates']=[]
+            for path in sorted(indexed.get(f['size'],())):
+                try:
+                    candidate=destination.path(relative_path(path,config['destination_prefix']))
+                    if candidate.casefold()!=target.casefold(): op['duplicate_candidates'].append(candidate)
+                except ValueError: continue
             if source_config and a.get('kind','movie')=='movie':
                 source=source_config['source']
                 media_path=source.path(relative_path(f['plex_path'],source_config['prefix']))
@@ -1240,23 +1326,24 @@ def preview():
         return smb_preview(q,rows,src,dst,config)
     if not src.get('root') or not dst.get('root'): raise ValueError('Configure storage on both servers and compare again before file transfers')
     if any(f.get('path') is None for r in rows for side in ('a','b') if r[side] for f in r[side]['files']): raise ValueError('Run comparison again after configuring storage')
+    indexed=destination_parts_by_size(rows)
     for i in request.json['indices']:
         r=rows[i]; a=r['a']; b=r['b']
         if not a or r['status'] in ('Ambiguous','Unavailable file'): warnings.append('Skipped: '+(a or b)['title']+' — '+r['status']); continue
         for fi,f in enumerate(a['files']):
             if 'files' in request.json and fi not in request.json['files'].get(str(i),[]): continue
-            p=Path(f['path']);
+            p=mapped(f['plex_path'],src);
             if not p.is_file(): warnings.append('Source unavailable: '+str(p)); continue
             target=Path(dst['root']).resolve()/p.relative_to(Path(src['root']).resolve())
-            if b:
-                candidates=[Path(g['path']) for g in b['files'] if g['size']==f['size'] and digest(p)==digest(Path(g['path']))]
-                if len(candidates)>1: warnings.append('Multiple identical destinations: '+str(p)); continue
-                if candidates: target=candidates[0]
-            if not b or not candidates:
-                # Search entire destination mount for identical media by size, including renamed files.
-                matches_=[]
-                for candidate in Path(dst['root']).rglob('*'):
-                    if candidate.is_file() and candidate.resolve().is_relative_to(Path(dst['root']).resolve()) and candidate.stat().st_size==p.stat().st_size and digest(candidate)==digest(p): matches_.append(candidate)
+            if not target.exists():
+                # Only check same-size Plex-indexed paths for the selected source;
+                # never walk the entire destination filesystem.
+                matches_=[]; checksum=None
+                for path in sorted(indexed.get(f['size'],())):
+                    candidate=mapped(path,dst)
+                    if candidate.is_file() and candidate.stat().st_size==p.stat().st_size:
+                        if checksum is None: checksum=digest(p)
+                        if digest(candidate)==checksum: matches_.append(candidate)
                 if len(matches_)>1: warnings.append('Multiple identical destinations: '+str(p)); continue
                 if matches_: target=matches_[0]
             sidecars=subtitles(p) if a.get('kind','movie')=='movie' else ([x for x in p.parent.iterdir() if x.is_file() and x.suffix.lower()=='.xmp' and x.stem in (p.stem,p.name)] if a.get('kind')=='photo' else [])
@@ -1323,7 +1410,7 @@ def run():
                 if op['action']=='conflict': raise ValueError('Conflict not overwritten')
                 if job.get('smb'):
                     destination=job['smb']['destination']
-                    result,actual=destination.publish(op['dst'],original_stream(SERVERS[job['q']['a']],op),op['size'],progress=update)
+                    result,actual=destination.publish(op['dst'],original_stream(SERVERS[job['q']['a']],op),op['size'],progress=update,duplicate_candidates=op.get('duplicate_candidates',()))
                 else: result=copy_verified(Path(op['src']),Path(op['dst']),update)
                 job['outcomes'][index]={'result':result,'actual':str(actual)}
                 progress['copied' if result=='copied' else 'skipped']+=1
@@ -1382,12 +1469,15 @@ def run():
             try:
                 source_server=SERVERS[job['q']['a']];destination_server=SERVERS[job['q']['b']]
                 sp=connect(source_server);section=connect(destination_server).library.section(job['q']['bl'])
+                job['recognized']={}
                 while metadata_tasks:
+                    inventory_cache={}
                     for i,expected in list(metadata_tasks.items()):
                         a=plan_rows[i]['a']
                         try:
-                            target=find_metadata_target(destination_server,section,a,expected)
+                            target=find_metadata_target(destination_server,section,a,expected,job,inventory_cache)
                             if target is None: continue
+                            job['recognized'][i]=str(target.ratingKey)
                             source=sp.fetchItem(int(a['key']))
                             errors=sync_movie_metadata(source,target)
                             if errors:
@@ -1401,7 +1491,7 @@ def run():
                             job['log'].append('Metadata failed: '+a['title']+' ('+type(e).__name__+')')
                         metadata_tasks.pop(i)
                     if not metadata_tasks or time.monotonic()>=deadline: break
-                    time.sleep(5)
+                    time.sleep(15)
             except Exception:
                 job['log'].append('Unable to connect for metadata updates')
             for i in metadata_tasks:
@@ -1446,26 +1536,38 @@ def reconcile_transfer():
             # Search only the affected title, plus the previous destination record.
             # Use the same identity rules as the full comparison.
             found={str(m.ratingKey):m for m in section.search(title=a['title'])}
+            verified_key=j.get('recognized',{}).get(i)
+            if verified_key:
+                try:
+                    m=section.fetchItem(int(verified_key))
+                    found[str(m.ratingKey)]=m
+                except Exception: pass
             if old['b']:
                 try:
                     m=section.fetchItem(int(old['b']['key']))
                     found[str(m.ratingKey)]=m
                 except Exception: pass
-            candidates=inventory(dst,q['bl'],section,items=list(found.values()))
+            candidates=inventory(dst,q['bl'],section,items=list(found.values()),database_only=True)
             fresh=compare([a],candidates)[0]
             fresh['source_candidates']=source_candidates(fresh)
-            # Confirm copied versions by recognized destination filename and size.
-            import ntpath
-            confirmed={fi for fi,path in successes.items() if fresh['b'] and any(
-                f['filename'].casefold()==ntpath.basename(path).casefold() and f['size']==a['files'][fi]['size']
-                for f in fresh['b']['files'])}
+            # Only verified physical paths can establish recognition; do not
+            # confuse same-name files elsewhere in the library.
+            expected={fi:(published_plex_path(j,dst,section,path),a['files'][fi]['size']) for fi,path in successes.items()}
+            path_key=recognized_target_key(found.values(),list(expected.values()))
+            target=next((c for c in candidates if c['key']==path_key),None)
+            if target and (fresh['b'] is None or fresh.get('identity_unconfirmed')):
+                status,_,details=media_evidence(a['files'],target['files'])
+                if status in ('Probable match','Identical') and any(a.get(k)!=target.get(k) for k in ('added','watched','collections','summary')): status='Metadata differs'
+                fresh=dict(a=a,b=target,status=status,file_differences=details,identity_unconfirmed=False)
+                fresh['source_candidates']=source_candidates(fresh)
+            confirmed={fi for fi,wanted in expected.items() if fresh['b'] and any(
+                (diagnostic_path(f['plex_path']),f['size'])==wanted for f in fresh['b']['files'])}
             waiting=set(successes)-confirmed
             if waiting:
                 pending+=1
                 fresh['status']='Awaiting Plex library scan' if fresh['status']!='Ambiguous' else 'Ambiguous'
             fresh['source_candidates']=sorted((set(fresh['source_candidates'])-set(successes))|retry)
             fresh['awaiting_scan']=sorted(waiting)
-            check_movie_storage([fresh],q,src,dst,session.get('owner'))
             annotate_subtitles(fresh)
             rows[i]=fresh
             updates.append({'index':i,'row':fresh,'retry':sorted(retry),'confirmed':sorted(confirmed),'copied':sorted(successes)})
@@ -1473,7 +1575,6 @@ def reconcile_transfer():
             pending+=1
             fresh=dict(old,status='Awaiting Plex library scan',awaiting_scan=sorted(successes),
                        source_candidates=sorted((set(source_candidates(old))-set(successes))|retry))
-            check_movie_storage([fresh],q,src,dst,session.get('owner'))
             rows[i]=fresh
             updates.append({'index':i,'row':fresh,'retry':sorted(retry),'copied':sorted(successes)})
     # Count newly recognized records without counting duplicate matches twice.
@@ -1504,4 +1605,5 @@ def collections():
 if __name__=='__main__':
     threading.Thread(target=reap_sessions,daemon=True).start()
     app.run(host='127.0.0.1',port=8765,threaded=True)
+
 

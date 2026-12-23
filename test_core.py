@@ -5,7 +5,7 @@ app=SimpleNamespace(logger=logging.getLogger('test'))
 from pathlib import Path
 # Extract dependency-free functions so core tests can run before Flask installation.
 source=ast.parse(Path(__file__).with_name('app.py').read_text())
-exec(compile(ast.Module(body=[n for n in source.body if isinstance(n,ast.FunctionDef) and n.name in ('library_items','comparison_movie_details','digest','mapped','subtitles','copy_verified','movie_file_key','movie_file_match','matches','match_index_keys','normalized_attribute','file_evidence','media_evidence','source_candidates','compare')],type_ignores=[]),'core','exec'))
+exec(compile(ast.Module(body=[n for n in source.body if isinstance(n,ast.FunctionDef) and n.name in ('library_items','comparison_movie_details','digest','mapped','subtitles','copy_verified','movie_file_key','movie_file_match','matches','match_index_keys','normalized_attribute','file_evidence','media_evidence','possible_movie_file','source_candidates','compare','apply_verified_destinations','check_destination_paths')],type_ignores=[]),'core','exec'))
 class Core(unittest.TestCase):
  def test_copy_skip_conflict(self):
   with tempfile.TemporaryDirectory() as d:
@@ -69,7 +69,12 @@ class Core(unittest.TestCase):
   self.assertTrue(matches(a,b))
   for other in (dict(b,files=[dict(f,size=f['size']+1)]),dict(b,title='Unrelated'),dict(b,edition='Theatrical'),dict(b,files=[dict(f,filename='Other.mp4')])):
    self.assertFalse(matches(a,other))
-   self.assertEqual(compare([a],[other])[0]['status'],'Source only')
+   row=compare([a],[other])[0]
+   if other['files'][0]['filename'].casefold()==f['filename'].casefold() and other['files'][0]['size']==f['size']:
+    self.assertEqual(row['status'],'Needs verification')
+    self.assertTrue(row['identity_unconfirmed'])
+    self.assertEqual(source_candidates(row),[])
+   else: self.assertEqual(row['status'],'Source only')
   self.assertEqual(compare([a],[b,dict(b,key='3')])[0]['status'],'Ambiguous')
  def test_movie_file_identity_with_checksums(self):
   f={'filename':'Movie.mp4','size':100,'sha256':'same'}
@@ -92,10 +97,54 @@ class Core(unittest.TestCase):
     self.assertEqual(rows[0]['status'],'Metadata differs')
     self.assertEqual(source_candidates(rows[0]),[])
   for candidate in (dict(dest,title='300 Rise of an Empire'),dict(dest,files=[dict(f,size=f['size']+1)]),dict(dest,files=[dict(f,filename='Other.mp4')])):
-   self.assertEqual(compare([source],[candidate])[0]['status'],'Source only')
+   row=compare([source],[candidate])[0]
+   self.assertEqual(row['status'],'Needs verification' if candidate['title']=='300 Rise of an Empire' else 'Source only')
   self.assertFalse(matches(dict(source,edition='Extended',files=[dict(f,sha256='original')]),dict(dest,edition='Theatrical',files=[dict(f,sha256='other')])))
   self.assertFalse(matches(dict(source,files=[dict(f,sha256='original')]),dict(dest,files=[dict(f,sha256='other')])) )
   self.assertEqual(compare([source],[dest,dict(dest,key='3')])[0]['status'],'Ambiguous')
+ def test_previously_verified_unindexed_file(self):
+  f={'filename':'Aladdin.mkv','size':100,'part_id':'9','plex_path':'/movies/Aladdin.mkv'}
+  a={'edition':'','ids':['imdb://1'],'title':'Aladdin','year':1992,'key':'1','files':[f],'collections':[],'summary':''}
+  q=dict(a='src',b='dst',al='Movies',bl='Movies')
+  dest=SimpleNamespace(exists=lambda p:True,size=lambda p:100)
+  config={'destination':dest}
+  op=dict(rating_key='1',part_id='9',src=f['plex_path'],size=100)
+  job=dict(smb=config,state='completed with issues',q=q,ops=[op],outcomes={0:dict(result='identical',actual='destination')})
+  def rows():
+   result=compare([a],[])
+   result[0]['source_candidates']=source_candidates(result[0])
+   return result
+  result=rows();apply_verified_destinations(result,q,config,[job])
+  self.assertEqual(result[0]['status'],'Awaiting Plex library scan')
+  self.assertEqual(result[0]['source_candidates'],[])
+  dest.size=lambda p:101
+  result=rows();apply_verified_destinations(result,q,config,[job])
+  self.assertEqual(result[0]['source_candidates'],[0])
+  self.assertEqual(result[0]['status'],'Source only')
+ def test_destination_path_present_not_verified(self):
+  f={'filename':'Aladdin.mkv','size':100,'plex_path':'/movies/Aladdin.mkv'}
+  row={'a':{'files':[f]},'b':None,'status':'Source only','source_candidates':[0]}
+  ns=check_destination_paths.__globals__
+  ns['relative_path']=lambda path,prefix: ['Aladdin.mkv']
+  dest=SimpleNamespace(path=lambda parts:parts[0],size=lambda path:100)
+  check_destination_paths([row],{'destination':dest,'source_prefix':'/movies'})
+  self.assertEqual(row['status'],'Destination file present')
+  self.assertEqual(row['present_unverified'],[0])
+  self.assertEqual(row['source_candidates'],[])
+ def test_smb_existing_target_no_write(self):
+  tree=ast.parse(Path(__file__).with_name('smb_storage.py').read_text())
+  cls=next(n for n in tree.body if isinstance(n,ast.ClassDef) and any(isinstance(m,ast.FunctionDef) and m.name=='publish' for m in n.body))
+  method=next(m for m in cls.body if isinstance(m,ast.FunctionDef) and m.name=='publish')
+  ns={'hashlib':hashlib}
+  exec(compile(ast.Module(body=[method],type_ignores=[]),'publish','exec'),ns)
+  publish=ns['publish']
+  data=b'movie';target=SimpleNamespace(exists=lambda p:True,size=lambda p:len(data),digest=lambda p:hashlib.sha256(data).hexdigest())
+  phases=[]
+  self.assertEqual(publish(target,'existing',[data],len(data),progress=lambda p,n:phases.append(p)),('identical','existing'))
+  self.assertIn('verifying existing file (no copy)',phases)
+  self.assertEqual(publish(target,'existing',[data],len(data),sidecar=True),'identical')
+  with self.assertRaises(FileExistsError): publish(target,'existing',[b'other'],len(data))
+  with self.assertRaises(ValueError): publish(target,'existing',[b'mo'],len(data))
  def test_batched_movie_inventory(self):
   def item(n,detail=False):
    raw=ET.fromstring(f'<Video ratingKey="{n}" title="Movie {n}" addedAt="123" viewCount="1"><Guid id="imdb://{n}"/><Media id="1" videoCodec="h264"><Part id="1" file="/movies/{n}.mkv" size="100"/></Media></Video>')

@@ -5,7 +5,7 @@ app=SimpleNamespace(logger=logging.getLogger('test'))
 from pathlib import Path
 # Extract dependency-free functions so core tests can run before Flask installation.
 source=ast.parse(Path(__file__).with_name('app.py').read_text())
-exec(compile(ast.Module(body=[n for n in source.body if isinstance(n,ast.FunctionDef) and n.name in ('library_items','comparison_movie_details','digest','mapped','subtitles','copy_verified','movie_file_key','movie_file_match','matches','match_index_keys','normalized_attribute','file_evidence','media_evidence','possible_movie_file','source_candidates','compare','apply_verified_destinations','check_destination_paths')],type_ignores=[]),'core','exec'))
+exec(compile(ast.Module(body=[n for n in source.body if isinstance(n,ast.FunctionDef) and n.name in ('library_items','comparison_movie_details','digest','mapped','subtitles','copy_verified','movie_file_key','movie_file_match','matches','match_index_keys','normalized_attribute','file_evidence','media_evidence','possible_movie_file','source_candidates','compare','mark_previous_transfers','diagnostic_path','isolated_test_section','diagnostic_fixture','recognized_target_key','destination_parts_by_size')],type_ignores=[]),'core','exec'))
 class Core(unittest.TestCase):
  def test_copy_skip_conflict(self):
   with tempfile.TemporaryDirectory() as d:
@@ -102,65 +102,53 @@ class Core(unittest.TestCase):
   self.assertFalse(matches(dict(source,edition='Extended',files=[dict(f,sha256='original')]),dict(dest,edition='Theatrical',files=[dict(f,sha256='other')])))
   self.assertFalse(matches(dict(source,files=[dict(f,sha256='original')]),dict(dest,files=[dict(f,sha256='other')])) )
   self.assertEqual(compare([source],[dest,dict(dest,key='3')])[0]['status'],'Ambiguous')
- def test_previously_verified_unindexed_file(self):
-  f={'filename':'Aladdin.mkv','size':100,'part_id':'9','plex_path':'/movies/Aladdin.mkv'}
+ def test_previous_transfer_uses_only_session_records(self):
+  f={'filename':'Aladdin.mkv','size':100,'part_id':'p1','plex_path':'/movies/Aladdin.mkv'}
   a={'edition':'','ids':['imdb://1'],'title':'Aladdin','year':1992,'key':'1','files':[f],'collections':[],'summary':''}
-  q=dict(a='src',b='dst',al='Movies',bl='Movies')
-  dest=SimpleNamespace(exists=lambda p:True,size=lambda p:100)
-  config={'destination':dest}
-  op=dict(rating_key='1',part_id='9',src=f['plex_path'],size=100)
-  job=dict(smb=config,state='completed with issues',q=q,ops=[op],outcomes={0:dict(result='identical',actual='destination')})
+  q=dict(a='a',b='b',al='Movies',bl='Movies')
+  op=dict(rating_key='1',part_id='p1',src=f['plex_path'],size=100)
+  job=dict(state='completed with issues',q=q,ops=[op],outcomes={0:dict(result='identical',actual='destination')})
   def rows():
-   result=compare([a],[])
-   result[0]['source_candidates']=source_candidates(result[0])
-   return result
-  result=rows();apply_verified_destinations(result,q,config,[job])
+   result=compare([a],[]);result[0]['source_candidates']=source_candidates(result[0]);return result
+  result=rows();mark_previous_transfers(result,q,[job])
   self.assertEqual(result[0]['status'],'Awaiting Plex library scan')
   self.assertEqual(result[0]['source_candidates'],[])
-  dest.size=lambda p:101
-  result=rows();apply_verified_destinations(result,q,config,[job])
+  self.assertEqual(result[0]['awaiting_scan'],[0])
+  result=rows();mark_previous_transfers(result,dict(q,b='other'),[job])
   self.assertEqual(result[0]['source_candidates'],[0])
-  self.assertEqual(result[0]['status'],'Source only')
- def test_destination_path_present_not_verified(self):
-  f={'filename':'Aladdin.mkv','size':100,'plex_path':'/movies/Aladdin.mkv'}
-  row={'a':{'files':[f]},'b':None,'status':'Source only','source_candidates':[0]}
-  ns=check_destination_paths.__globals__
-  ns['relative_path']=lambda path,prefix: ['Aladdin.mkv']
-  dest=SimpleNamespace(root='share',path=lambda parts:parts[0],exists=lambda path:True,probe_file=lambda path:100)
-  check_destination_paths([row],{'destination':dest,'source_prefix':'/movies'})
-  self.assertEqual(row['status'],'Destination file present')
-  self.assertEqual(row['present_unverified'],[0])
-  self.assertEqual(row['source_candidates'],[])
- def test_comparison_classifies_missing_conflict_and_unchecked(self):
-  files=[{'filename':name,'size':100,'plex_path':'/movies/'+name} for name in ('present.mkv','missing.mkv','conflict.mkv','denied.mkv','after.mkv')]
-  def row(): return {'a':{'files':files},'b':None,'status':'Source only','source_candidates':list(range(len(files)))}
-  r=row()
-  summary=check_destination_paths([r])
-  self.assertEqual(r['status'],'Storage not checked')
-  self.assertEqual(r['source_candidates'],[])
-  self.assertEqual(r['unchecked_candidates'],list(range(5)))
-  self.assertFalse(summary['connected'])
-  calls=[]
-  def inspect(f):
-   name=f['filename'];calls.append(name)
-   if name=='denied.mkv': raise PermissionError()
-   return {'present.mkv':100,'missing.mkv':None,'conflict.mkv':99}[name]
-  r=row()
-  summary=check_destination_paths([r],inspect=inspect)
-  self.assertEqual(r['source_candidates'],[1])
-  self.assertEqual(r['present_unverified'],[0])
-  self.assertEqual(r['conflict_candidates'],[2])
-  self.assertEqual(r['unchecked_candidates'],[3,4])
-  self.assertEqual(calls,['present.mkv','missing.mkv','conflict.mkv','denied.mkv'])
-  self.assertTrue(summary['interrupted'])
-  self.assertEqual(summary['unchecked'],2)
- def test_conflicting_file_is_not_missing(self):
-  f={'filename':'movie.mkv','size':100,'plex_path':'/movies/movie.mkv'}
-  r={'a':{'files':[f]},'b':None,'status':'Source only','source_candidates':[0]}
-  check_destination_paths([r],inspect=lambda f:99)
-  self.assertEqual(r['status'],'Destination file conflict')
-  self.assertEqual(r['source_candidates'],[])
-  self.assertEqual(r['conflict_candidates'],[0])
+  f['size']=101
+  result=rows();mark_previous_transfers(result,q,[job])
+  self.assertEqual(result[0]['source_candidates'],[0])
+ def test_quick_compare_does_not_touch_mounted_subtitles(self):
+  f={'filename':'Movie.mkv','size':100,'path':'/unmounted/Movie.mkv'}
+  a={'edition':'','ids':['imdb://1'],'title':'Movie','year':2000,'key':'1','files':[f],'collections':[],'summary':''}
+  b=dict(a,key='2')
+  from unittest.mock import patch
+  with patch(__name__+'.subtitles',side_effect=AssertionError('filesystem accessed')):
+   self.assertEqual(compare([a],[b])[0]['status'],'Probable match')
+ def test_verified_destination_path_and_merged_record(self):
+  def item(key,*paths):
+   return SimpleNamespace(ratingKey=key,media=[SimpleNamespace(parts=[SimpleNamespace(file=p,size=100) for p in paths])])
+  expected=[('/volume1/movies/Aladdin.mkv',100)]
+  good=item(2,'/volume1/movies/Aladdin.mkv')
+  other=item(3,'/volume1/other/Aladdin.mkv')
+  self.assertEqual(recognized_target_key([good,other],expected),'2')
+  self.assertIsNone(recognized_target_key([item(4,expected[0][0],'/volume1/movies/Other.mkv')],expected))
+  self.assertIsNone(recognized_target_key([good,item(5,expected[0][0])],expected))
+  self.assertIsNone(recognized_target_key([other],expected))
+ def test_isolated_test_section(self):
+  def section(key,title,path):return SimpleNamespace(key=key,title=title,type='movie',locations=[path])
+  test=section(1,'PlexBridge Test','/volume1/plexbridge-test')
+  good=section(2,'Movies','/volume1/movies')
+  parent=section(3,'All','/volume1')
+  child=section(4,'Other','/volume1/plexbridge-test/child')
+  self.assertTrue(isolated_test_section(test,[test,good]))
+  self.assertFalse(isolated_test_section(test,[test,parent]))
+  self.assertFalse(isolated_test_section(test,[test,child]))
+  self.assertFalse(isolated_test_section(good,[good,test]))
+ def test_only_same_size_indexed_destination_candidates(self):
+  rows=[{'b':{'files':[{'size':100,'plex_path':'/movies/a.mkv'},{'size':200,'plex_path':'/movies/b.mkv'}]}},{'b':None}]
+  self.assertEqual(destination_parts_by_size(rows)[100],{'/movies/a.mkv'})
  def test_smb_probe_missing_vs_permission(self):
   tree=ast.parse(Path(__file__).with_name('smb_storage.py').read_text())
   cls=next(n for n in tree.body if isinstance(n,ast.ClassDef) and any(isinstance(m,ast.FunctionDef) and m.name=='probe_file' for m in n.body))
@@ -221,4 +209,5 @@ class Core(unittest.TestCase):
    def fetchItems(self,keys,**kwargs): raise ValueError('not supported')
   self.assertEqual(comparison_movie_details(Unsupported(),[original]),[original])
 if __name__=='__main__': unittest.main()
+
 

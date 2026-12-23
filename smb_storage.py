@@ -1,5 +1,6 @@
 """Session-scoped SMB destination access. No mounts or elevated privileges."""
 import hashlib
+import errno
 import ntpath
 import re
 import secrets
@@ -122,6 +123,14 @@ class Destination:
         return self.client.path.exists(path,**self.kw)
     def size(self,path):
         return self.client.stat(path,**self.kw).st_size
+    def probe_file(self,path):
+        # Missing paths and inaccessible storage must be distinguished.
+        try:
+            info=self.client.stat(path,follow_symlinks=False,**self.kw)
+        except OSError as exc:
+            if exc.errno==errno.ENOENT: return None
+            raise
+        return info.st_size if stat.S_ISREG(info.st_mode) else -1
     def digest(self,path):
         with self.client.open_file(path,mode='rb',**self.kw) as f:
             return hashlib.file_digest(f,'sha256').hexdigest()
@@ -229,3 +238,4 @@ class Destination:
             return 'copied' if sidecar else ('copied',target)
         finally:
             if created:self.client.remove(tmp,**self.kw)
+

@@ -188,6 +188,20 @@ class Destination:
             while chunk:=f.read(1024*1024):
                 yield chunk
     def publish(self,target,chunks,expected_size,sidecar=False,progress=None):
+        # Existing targets need only a read-only checksum comparison, not a
+        # complete temporary copy over the network. Never overwrite a conflict.
+        if self.exists(target):
+            if self.size(target)!=expected_size: raise FileExistsError('Destination conflict')
+            h=hashlib.sha256(); size=0
+            if progress: progress('verifying existing file (no copy)',0)
+            for chunk in chunks:
+                h.update(chunk);size+=len(chunk)
+                if progress: progress('verifying existing file (no copy)',size)
+            if size!=expected_size: raise ValueError('Source file size changed during verification')
+            if progress: progress('verifying destination checksum',size)
+            if self.size(target)==size and self.digest(target)==h.hexdigest():
+                return 'identical' if sidecar else ('identical',target)
+            raise FileExistsError('Destination conflict')
         self.client.makedirs(ntpath.dirname(target),exist_ok=True,**self.kw)
         tmp=ntpath.join(ntpath.dirname(target),'.plexbridge-'+secrets.token_hex(16)+'.partial')
         created=False

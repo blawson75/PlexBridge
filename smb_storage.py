@@ -196,7 +196,7 @@ class Destination:
         with self.client.open_file(path,mode='rb',**self.kw) as f:
             while chunk:=f.read(1024*1024):
                 yield chunk
-    def publish(self,target,chunks,expected_size,sidecar=False,progress=None):
+    def publish(self,target,chunks,expected_size,sidecar=False,progress=None,duplicate_candidates=()):
         # Existing targets need only a read-only checksum comparison, not a
         # complete temporary copy over the network. Never overwrite a conflict.
         if self.exists(target):
@@ -229,8 +229,12 @@ class Destination:
                 if self.size(target)==size and self.digest(target)==h.hexdigest(): return 'identical' if sidecar else ('identical',target)
                 raise FileExistsError('Destination conflict')
             if not sidecar:
-                identical=self.find_identical(size,h.hexdigest())
-                if identical: return ('identical',identical)
+                identical=[]
+                for candidate in duplicate_candidates:
+                    if self.probe_file(candidate)==size and self.digest(candidate)==h.hexdigest():
+                        identical.append(candidate)
+                if len(identical)>1: raise FileExistsError('Multiple identical destination files')
+                if identical: return ('identical',identical[0])
             # SMB rename fails if the target already exists; never use replace().
             if progress: progress('publishing',size)
             self.client.rename(tmp,target,**self.kw)
@@ -238,4 +242,5 @@ class Destination:
             return 'copied' if sidecar else ('copied',target)
         finally:
             if created:self.client.remove(tmp,**self.kw)
+
 

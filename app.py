@@ -508,7 +508,7 @@ def check_destination_paths(rows,config):
             if not isinstance(f.get('size'),int) or f['size']<=0: continue
             try:
                 path=destination.path(relative_path(f['plex_path'],config['source_prefix']))
-                if destination.size(path)==f['size']: present.append(fi)
+                if destination.exists(path) and destination.size(path)==f['size']: present.append(fi)
             except (FileNotFoundError,ValueError): continue
             except Exception:
                 # Do not repeatedly wait on a broken/disconnected SMB session.

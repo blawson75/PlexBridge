@@ -229,10 +229,23 @@ def media_evidence(a,b):
     else: status='Probable match'
     return status,unmatched,details
 
+def possible_movie_file(f,g):
+    key=movie_file_key(f)
+    return bool(key and key==movie_file_key(g) and not (
+        f.get('sha256') and g.get('sha256') and f['sha256']!=g['sha256']))
+
 def source_candidates(row, exact=False):
     a,b=row.get('a'),row.get('b')
     if not a: return []
     if not b or row['status'] in ('Ambiguous','Unavailable file'): return list(range(len(a['files'])))
+    if row.get('identity_unconfirmed') and not exact:
+        # Pair only matching filenames and sizes, one-to-one.
+        remaining=list(b['files']);missing=[]
+        for i,f in enumerate(a['files']):
+            j=next((j for j,g in enumerate(remaining) if possible_movie_file(f,g)),None)
+            if j is None: missing.append(i)
+            else: remaining.pop(j)
+        return missing
     if exact:
         existing={f['sha256'] for f in b['files'] if f.get('sha256')}
         return [i for i,f in enumerate(a['files']) if not f.get('sha256') or f['sha256'] not in existing]
@@ -261,15 +274,21 @@ def compare(a,b,progress=None):
         possible=set()
         for key in match_index_keys(x): possible.update(index.get(key,()))
         candidates=[b[j] for j in sorted(possible) if matches(x,b[j])]
+        tentative=False; details=[]
+        if not candidates and x.get('kind','movie')=='movie':
+            candidates=[b[j] for j in sorted(possible) if b[j].get('kind','movie')=='movie' and
+                        any(possible_movie_file(f,g) for f in x['files'] for g in b[j]['files'])]
+            tentative=bool(candidates)
         if len(candidates)>1: status='Ambiguous'; y=None; used.update(z['key'] for z in candidates)
         elif not candidates: status='Source only'; y=None
         else:
             y=candidates[0]; used.add(y['key'])
             status,_,details=media_evidence(x['files'],y['files'])
+            if tentative: status='Needs verification'
             if status in ('Probable match','Identical'):
                 if all(f.get('path') for f in x['files']+y['files']) and sorted((p.name[len(Path(f['path']).stem):],p.stat().st_size) for f in x['files'] for p in subtitles(Path(f['path'])))!=sorted((p.name[len(Path(f['path']).stem):],p.stat().st_size) for f in y['files'] for p in subtitles(Path(f['path']))): status='Subtitle differences'
                 elif x['collections']!=y['collections'] or x['summary']!=y['summary'] or x.get('watched')!=y.get('watched') or x.get('added')!=y.get('added'): status='Metadata differs'
-        result.append({'a':x,'b':y,'status':status,'file_differences':details if y else []})
+        result.append({'a':x,'b':y,'status':status,'file_differences':details if y else [],'identity_unconfirmed':bool(tentative and y)})
         if progress and ((i+1)%25==0 or i+1==len(a)): progress(i+1,len(a))
     result.extend({'a':None,'b':y,'status':'Destination only'} for y in b if y['key'] not in used)
     return result
@@ -447,6 +466,58 @@ def storage_detect():
 @app.post('/server')
 def add():
     raise ValueError('Manual token registration is disabled. Sign in with Plex and choose an owned server.')
+def apply_verified_destinations(rows,q,config,jobs):
+    # Remember successful copies/verified skips for this session and connection
+    # only. Re-stat the actual path; never claim current checksum identity from
+    # cached evidence or assume an unindexed file is a Plex library entry.
+    known={}
+    for job in jobs:
+        if job.get('smb') is not config or job.get('state') not in ('completed','completed with issues'): continue
+        if any(job['q'].get(k)!=q.get(k) for k in ('a','b','al','bl')): continue
+        for n,op in enumerate(job['ops']):
+            result=job.get('outcomes',{}).get(n,{})
+            if op.get('sidecar') or result.get('result') not in ('copied','identical'): continue
+            known[(op.get('rating_key'),op.get('part_id'),op.get('src'),op.get('size'))]=result.get('actual')
+    destination=config['destination']
+    for row in rows:
+        a=row.get('a')
+        if not a: continue
+        present=[]
+        for fi in row.get('source_candidates',[]):
+            f=a['files'][fi]
+            path=known.get((a['key'],f.get('part_id'),f.get('plex_path'),f.get('size')))
+            if not path: continue
+            try:
+                if destination.exists(path) and destination.size(path)==f.get('size'): present.append(fi)
+            except Exception: continue
+        if present:
+            row['source_candidates']=[fi for fi in row['source_candidates'] if fi not in present]
+            row['awaiting_scan']=present
+            if row['status']!='Ambiguous': row['status']='Awaiting Plex library scan'
+
+def check_destination_paths(rows,config):
+    # Plex may have merged versions, assigned a different title, or not scanned
+    # the share at all. A lightweight stat at the expected path identifies
+    # files worth verifying without reading any video content.
+    destination=config['destination']
+    for row in rows:
+        if not row.get('a') or row['status']=='Ambiguous': continue
+        present=[]
+        for fi in row.get('source_candidates',[]):
+            f=row['a']['files'][fi]
+            if not isinstance(f.get('size'),int) or f['size']<=0: continue
+            try:
+                path=destination.path(relative_path(f['plex_path'],config['source_prefix']))
+                if destination.size(path)==f['size']: present.append(fi)
+            except (FileNotFoundError,ValueError): continue
+            except Exception:
+                # Do not repeatedly wait on a broken/disconnected SMB session.
+                return
+        if present:
+            row['source_candidates']=[fi for fi in row['source_candidates'] if fi not in present]
+            row['present_unverified']=present
+            if row['status']!='Awaiting Plex library scan': row['status']='Destination file present'
+
 def compare_request(q,owner,progress):
     if running_transfer(owner): raise ValueError('Wait for the active transfer to finish before comparing')
     if SERVERS[q['a']]['connection'].machineIdentifier == SERVERS[q['b']]['connection'].machineIdentifier: raise ValueError('Choose two different Plex servers')
@@ -489,6 +560,7 @@ def compare_request(q,owner,progress):
                 same=sorted(f['sha256'] for f in r['a']['files'])==sorted(f['sha256'] for f in r['b']['files'])
                 if not same: r['status']='Different files'
                 else:
+                    r['identity_unconfirmed']=False
                     sa=sorted((p.name[len(f.stem):],digest(p)) for f in af for p in subtitles(f)); sb=sorted((p.name[len(f.stem):],digest(p)) for f in bf for p in subtitles(f))
                     r['status']='Subtitle differences' if sa!=sb else ('Metadata differs' if r['a']['collections']!=r['b']['collections'] or r['a']['summary']!=r['b']['summary'] or r['a'].get('watched')!=r['b'].get('watched') or r['a'].get('added')!=r['b'].get('added') else 'Identical')
         app.logger.info('Comparison exact checksum pass: %.2fs',time.monotonic()-started)
@@ -496,6 +568,12 @@ def compare_request(q,owner,progress):
     for r in rows:
         r['source_candidates']=source_candidates(r,bool(q.get('exact')))
         annotate_subtitles(r)
+    if not q.get('exact') and ta=='movie':
+        config=SMB_DESTINATIONS.get(smb_key(owner,q))
+        if config and config.get('source_id')==q['a'] and config.get('source_library')==q['al']:
+            progress('Checking destination file presence')
+            apply_verified_destinations(rows,q,config,JOBS.values())
+            check_destination_paths(rows,config)
     progress('Preparing comparison results')
     key=secrets.token_hex(12); PLANS[key]=(q,rows)
     response=jsonify(id=key,rows=rows,counts={'a':len(a),'b':len(b)})
@@ -848,8 +926,8 @@ def sync_selected_metadata():
         results=[];updates=[]
         for i in dict.fromkeys(indices):
             r=rows[i];a,b=r.get('a'),r.get('b')
-            if not a or not b or a.get('kind')!='movie' or r['status']=='Ambiguous':
-                results.append('Skipped: select an unambiguous matched movie');continue
+            if not a or not b or a.get('kind')!='movie' or r['status']=='Ambiguous' or r.get('identity_unconfirmed'):
+                results.append('Skipped: select a verified or unambiguous matched movie');continue
             try:
                 source=sp.fetchItem(int(a['key']))
                 target=dp.fetchItem(int(b['key']))
@@ -1335,10 +1413,7 @@ def reconcile_transfer():
                 except Exception: pass
             candidates=inventory(dst,q['bl'],section,items=list(found.values()))
             fresh=compare([a],candidates)[0]
-            if fresh['b']:
-                fresh['source_candidates']=source_candidates(fresh)
-            else:
-                fresh['source_candidates']=source_candidates(fresh)
+            fresh['source_candidates']=source_candidates(fresh)
             # Confirm copied versions by recognized destination filename and size.
             import ntpath
             confirmed={fi for fi,path in successes.items() if fresh['b'] and any(
@@ -1348,14 +1423,15 @@ def reconcile_transfer():
             if waiting:
                 pending+=1
                 fresh['status']='Awaiting Plex library scan' if fresh['status']!='Ambiguous' else 'Ambiguous'
-            fresh['source_candidates']=sorted((set(fresh['source_candidates'])-confirmed)|waiting|retry)
+            fresh['source_candidates']=sorted((set(fresh['source_candidates'])-set(successes))|retry)
             annotate_subtitles(fresh)
             fresh['awaiting_scan']=sorted(waiting)
             rows[i]=fresh
             updates.append({'index':i,'row':fresh,'retry':sorted(retry),'confirmed':sorted(confirmed),'copied':sorted(successes)})
         except Exception:
             pending+=1
-            fresh=dict(old,status='Awaiting Plex library scan',awaiting_scan=sorted(successes))
+            fresh=dict(old,status='Awaiting Plex library scan',awaiting_scan=sorted(successes),
+                       source_candidates=sorted((set(source_candidates(old))-set(successes))|retry))
             rows[i]=fresh
             updates.append({'index':i,'row':fresh,'retry':sorted(retry),'copied':sorted(successes)})
     # Count newly recognized records without counting duplicate matches twice.

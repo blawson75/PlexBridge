@@ -126,7 +126,7 @@ class Core(unittest.TestCase):
   row={'a':{'files':[f]},'b':None,'status':'Source only','source_candidates':[0]}
   ns=check_destination_paths.__globals__
   ns['relative_path']=lambda path,prefix: ['Aladdin.mkv']
-  dest=SimpleNamespace(path=lambda parts:parts[0],size=lambda path:100)
+  dest=SimpleNamespace(path=lambda parts:parts[0],exists=lambda path:True,size=lambda path:100)
   check_destination_paths([row],{'destination':dest,'source_prefix':'/movies'})
   self.assertEqual(row['status'],'Destination file present')
   self.assertEqual(row['present_unverified'],[0])

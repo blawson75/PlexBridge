@@ -1763,11 +1763,44 @@ def run():
         job['finished']=time.time()
         job['state']='completed with issues' if failed else 'completed'
     threading.Thread(target=worker,daemon=True).start(); return jsonify(ok=True)
+def transfer_progress(job):
+    """Summarize selected media items, not individual files or sidecars.
+
+    Only use the existing transfer plan and verified file outcomes. No extra
+    Plex queries, file reads or comparisons are needed to report progress.
+    """
+    if job.get('progress') is None:
+        return None
+    progress=dict(job['progress'])
+    outcomes=dict(job.get('outcomes',{}))
+    rows=job.get('rows',[])
+    groups={}
+    for index,op in enumerate(job['ops']):
+        if op.get('sidecar'):
+            continue
+        row=op.get('row_index')
+        key=('row',row) if row is not None else ('file',index)
+        groups.setdefault(key,[]).append(outcomes.get(index,{}).get('result'))
+    counts={}
+    for (group,row),results in groups.items():
+        source=(rows[row].get('a') or {}) if group=='row' and isinstance(row,int) and 0<=row<len(rows) else {}
+        kind=source.get('kind','media')
+        count=counts.setdefault(kind,dict(total=0,copied=0,identical=0,failed=0))
+        count['total']+=1
+        # A movie with several selected files is ready only when all of
+        # those files have been copied or verified identical.
+        if 'failed' in results:
+            count['failed']+=1
+        elif all(result in ('copied','identical') for result in results):
+            count['copied' if 'copied' in results else 'identical']+=1
+    progress['media_items']=counts
+    return progress
+
 @app.get('/job/<key>')
 def job(key):
     j=JOBS[key]
     if SERVERS[j['q']['a']]['owner']!=session.get('owner'): abort(403)
-    return jsonify(state=j['state'],log=j['log'],progress=j.get('progress'),started=j.get('started'),finished=j.get('finished'))
+    return jsonify(state=j['state'],log=j['log'],progress=transfer_progress(j),started=j.get('started'),finished=j.get('finished'))
 
 @app.post('/transfer/reconcile')
 def reconcile_transfer():
@@ -1890,7 +1923,7 @@ def reconcile_transfer_request(j):
 @app.get('/transfer/history')
 def transfer_history():
     owner=session.get('owner')
-    return jsonify([{'id':key,'state':j['state'],'progress':j.get('progress'),'started':j.get('started'),'finished':j.get('finished')} for key,j in list(JOBS.items()) if j.get('started') and SERVERS.get(j['q']['a'],{}).get('owner')==owner][::-1])
+    return jsonify([{'id':key,'state':j['state'],'progress':transfer_progress(j),'started':j.get('started'),'finished':j.get('finished')} for key,j in list(JOBS.items()) if j.get('started') and SERVERS.get(j['q']['a'],{}).get('owner')==owner][::-1])
 @app.post('/collections')
 def collections():
     q,rows=PLANS[request.json['id']]; connect(SERVERS[q['a']]); section=connect(SERVERS[q['b']]).library.section(q['bl']);

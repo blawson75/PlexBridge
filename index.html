@@ -161,10 +161,10 @@ dialog::backdrop{background:rgba(0,0,0,.72)}
 #transferMonitor h2{margin-top:0}
 #transferMonitor label{color:#bbc4cf}
 #transferMonitor select{box-sizing:border-box;margin:6px 0 12px}
-#transferMonitor progress{accent-color:#e5a00d;display:block;height:14px;border:0;border-radius:6px;overflow:hidden;background:#171b21}
-#transferMonitor progress::-webkit-progress-bar{background:#171b21;border-radius:6px}
-#transferMonitor progress::-webkit-progress-value{background:#e5a00d;border-radius:6px}
-#transferMonitor progress::-moz-progress-bar{background:#e5a00d;border-radius:6px}
+#transferMonitor progress,#inlineTransferProgress progress{accent-color:#e5a00d;display:block;height:14px;border:0;border-radius:6px;overflow:hidden;background:#171b21}
+#transferMonitor progress::-webkit-progress-bar,#inlineTransferProgress progress::-webkit-progress-bar{background:#171b21;border-radius:6px}
+#transferMonitor progress::-webkit-progress-value,#inlineTransferProgress progress::-webkit-progress-value{background:#e5a00d;border-radius:6px}
+#transferMonitor progress::-moz-progress-bar,#inlineTransferProgress progress::-moz-progress-bar{background:#e5a00d;border-radius:6px}
 #transferMonitor #transferState{color:#e5a00d;font-weight:600}
 #transferMonitor #transferFileText,#transferMonitor #transferTotalText,#transferMonitor #transferRate{color:#bbc4cf;font-variant-numeric:tabular-nums}
 #transferMonitor #transferDetails{background:#171b21;color:#eee;padding:12px;border:1px solid #48515b;border-radius:8px}
@@ -214,8 +214,14 @@ details[open]>summary{margin-bottom:10px}
 #transferSection{scroll-margin-top:16px}
 #log{background:#191e25;border:1px solid var(--border);border-radius:8px;padding:14px;max-height:350px;overflow:auto;margin:14px 0;font:13px/1.55 system-ui}
 #log:empty{display:none}.review-actions{justify-content:flex-end}
-#transferState{font-size:18px}.monitor-actions{justify-content:flex-end;margin-top:18px}
-#transferMetadata{padding:10px 12px;background:#1b2027;border-radius:7px;color:#e9edf2}
+#transferState,#inlineTransferState{font-size:18px;font-weight:600}
+#inlineTransferProgress progress{width:100%}
+#inlineTransferProgress[hidden]{display:none!important}
+#inlineTransferProgress p{margin:8px 0 12px}
+.transfer-items{font-size:15px;font-weight:600;color:#eee;overflow-wrap:anywhere}
+.transfer-current{overflow-wrap:anywhere}
+.monitor-actions{justify-content:flex-end;margin-top:18px}
+#transferMetadata,#inlineTransferMetadata{padding:10px 12px;background:#1b2027;border-radius:7px;color:#e9edf2}
 #transferMonitor p{margin:8px 0 12px}
 #smbDialog .wizard-actions{margin-top:16px}
 @media(max-width:800px){body{padding:12px}section{padding:15px}.results-scroll{max-height:none;overflow-x:auto;overflow-y:visible}.results-scroll table{min-width:720px}.results-scroll th{position:static}.account-settings details{margin-left:0}}
@@ -246,7 +252,7 @@ details[open]>summary{margin-bottom:10px}
  <div class="server-panel"><h3>Copy to</h3><p class="muted">Where you want the copies</p><label for="b">Plex server</label><select id="b" onchange="chooseServer('b')"><option value="">Select server</option></select><label for="bl">Library</label><select id="bl" onchange="libraryChanged()"><option value="">Select library</option></select></div>
 </div>
 <div class="compare-actions"><details><summary>Advanced comparison settings</summary><label><input type="checkbox" id="exact"> Verify files byte for byte</label><label><input type="checkbox" id="fullCompare"> Refresh all Plex metadata (ignore temporary cache)</label><p class="muted">Slower but confirms identical files. Requires access to both storage folders; required for photos.</p></details><div class="compare-action-buttons"><button class="primary-action" id="compareButton" disabled onclick="compare()">Compare libraries</button></div></div></section><section id="resultsSection" hidden><h2>3. Choose what to transfer</h2><button id="liveDiagnosticButton" type="button" hidden onclick="openLiveDiagnostic()">Test destination</button>
-<p id="databaseComparisonNotice" class="muted" hidden>Comparison uses Plex library records. Selected files are checked before copying; a missing Plex record does not prove the file is absent.</p><div id="resultFilters" class="compare-filters" hidden><label>Show<select id="filter" onchange="resetPage()"><option value="Missing from Destination" selected>Missing from destination Plex</option><option value="Date or watched differs">Date added / watched status differs</option><option value="Metadata differs">Different movie information</option><option value="All">All compared items</option><option value="Differences">All differences</option><option value="Source only">Source only</option><option value="Destination only">Destination only</option><optgroup label="File and subtitle details"><option>Different files</option><option>Needs verification</option><option value="Awaiting Plex library scan">Files present; Plex recognition pending</option><option value="Destination file present">Files present; not yet verified</option><option>Multiple versions or files</option><option>Potential missing versions</option><option>Subtitle differences</option><option>Missing external subtitles</option><option>External subtitles reported</option><option>Subtitle information unavailable</option><option>Identical</option><option>Probable match</option><option>Ambiguous</option><option>Unavailable file</option></optgroup></select></label><label>Search<input id="search" placeholder="Title or filename" oninput="resetPage()"></label></div><div id="selectionBar" class="selection-bar" hidden><div><div id="selectionCount" class="selection-count" aria-live="polite">No items selected</div><div class="selection-controls"><button type="button" id="selectAllButton" onclick="selectAllFiltered()" title="Select every matching item, including other pages">Select all results</button><button type="button" id="clearSelectionButton" onclick="chosen.clear();filePicks.clear();draw()" title="Clear every selection, including other pages">Clear selection</button></div></div><div class="action-buttons"><button type="button" id="metadataSyncButton" onclick="syncSelectedMetadata()" hidden title="Copy date added and watched status without copying media files">Copy date added &amp; watched status only</button><button class="primary-action" id="transferPreviewButton" hidden onclick="preview()">Review files to copy</button></div></div><div class="results-toolbar"><span id="counts" role="status" aria-live="polite"></span><p id="savedComparisonNotice" hidden class="muted"></p><label id="fontSizeControl" hidden>Table font size <select id="tableFontSize" onchange="setTableFontSize(this.value)"><option value="11">11 px</option><option value="12">12 px</option><option value="13" selected>13 px</option><option value="14">14 px</option><option value="15">15 px</option><option value="16">16 px</option><option value="18">18 px</option></select></label><label id="secondarySortControl" hidden>Then by <select id="secondarySort" onchange="setSecondarySort(this.value)"><option value="title:1" selected>Movie name (A–Z)</option><option value="title:-1">Movie name (Z–A)</option><option value="addedA:-1">Source added (newest)</option><option value="addedA:1">Source added (oldest)</option><option value="addedB:-1">Destination added (newest)</option><option value="addedB:1">Destination added (oldest)</option><option value="none:1">None</option></select></label><label id="pageSizeControl" hidden>Rows per page <select id="pageSize" onchange="resetPage()"><option>10</option><option>20</option><option>50</option><option>100</option><option value="all" selected>All</option></select></label></div>
+<p id="databaseComparisonNotice" class="muted" hidden>Comparison uses Plex library records. Selected files are checked before copying; a missing Plex record does not prove the file is absent.</p><div id="resultFilters" class="compare-filters" hidden><label>Show<select id="filter" onchange="resetPage()"><option value="Missing from Destination" selected>Missing from destination Plex</option><option value="Date or watched differs">Date added / watched status differs</option><option value="Metadata differs">Different movie information</option><option value="All">All compared items</option><option value="Differences">All differences</option><option value="Source only">Source only</option><option value="Destination only">Destination only</option><optgroup label="File and subtitle details"><option>Different files</option><option>Needs verification</option><option value="Awaiting Plex library scan">Files present; Plex recognition pending</option><option value="Destination file present">Files present; not yet verified</option><option>Multiple versions or files</option><option>Potential missing versions</option><option>Subtitle differences</option><option>Missing external subtitles</option><option>External subtitles reported</option><option>Subtitle information unavailable</option><option>Identical</option><option>Probable match</option><option>Ambiguous</option><option>Unavailable file</option></optgroup></select></label><label>Search<input id="search" placeholder="Title or filename" oninput="resetPage()"></label></div><div id="selectionBar" class="selection-bar" hidden><div><div id="selectionCount" class="selection-count" aria-live="polite">No items selected</div><div class="selection-controls"><button type="button" id="selectAllButton" onclick="selectAllFiltered()" title="Select every matching item, including other pages">Select all results</button><button type="button" id="clearSelectionButton" onclick="chosen.clear();filePicks.clear();draw()" title="Clear every selection, including other pages">Clear selection</button></div></div><div class="action-buttons"><button type="button" id="metadataSyncButton" onclick="syncSelectedMetadata()" hidden title="Copy date added and watched status without copying media files">Copy date added &amp; watched status only</button><button class="primary-action" id="transferPreviewButton" hidden onclick="preview()">Review files to copy</button></div></div><div class="results-toolbar"><span id="counts" role="status" aria-live="polite"></span><p id="savedComparisonNotice" hidden class="muted"></p><label id="fontSizeControl" hidden>Table font size <select id="tableFontSize" onchange="setTableFontSize(this.value)"><option value="11">11 px</option><option value="12">12 px</option><option value="13" selected>13 px</option><option value="14">14 px</option><option value="15">15 px</option><option value="16">16 px</option><option value="18">18 px</option></select></label><label id="pageSizeControl" hidden>Rows per page <select id="pageSize" onchange="resetPage()"><option selected>10</option><option>20</option><option>50</option><option>100</option><option value="all">All</option></select></label></div>
 <div class="results-scroll" id="resultsScroll" hidden tabindex="0" aria-label="Media comparison results"><table><thead><tr><th scope="col"><button onclick="sortBy('selected')" aria-label="Sort by selection">Selected <span id="sort_selected"></span></button></th><th scope="col"><button onclick="sortBy('title')"><span id="titleHeading">Movie</span> <span id="sort_title"></span></button></th><th scope="col"><span id="sourceHeading">Source</span><div class="column-sort-options"><button type="button" onclick="sortBy('a')" aria-label="Sort by source file size" aria-pressed="false">Size <span id="sort_a"></span></button><button type="button" id="sortAddedA" onclick="sortBy('addedA')" aria-label="Sort by source date added" aria-pressed="false">Added date <span id="sort_addedA"></span></button></div></th><th scope="col"><span id="destinationHeading">Destination</span><div class="column-sort-options"><button type="button" onclick="sortBy('b')" aria-label="Sort by destination file size" aria-pressed="false">Size <span id="sort_b"></span></button><button type="button" id="sortAddedB" onclick="sortBy('addedB')" aria-label="Sort by destination date added" aria-pressed="false">Added date <span id="sort_addedB"></span></button></div></th><th scope="col"><button onclick="sortBy('status')">Status <span id="sort_status"></span></button></th></tr></thead><tbody id="rows"></tbody></table></div>
 <nav id="pagination" hidden class="pagination" aria-label="Comparison pages"></nav><details id="advancedActions" class="advanced-actions" hidden><summary>More options</summary><button type="button" id="collectionButton" hidden onclick="syncCollections()">Copy collection memberships</button><button type="button" id="optionalSourceButton" hidden onclick="connectOptionalSource()">Connect original storage for extra subtitles</button></details></section><dialog id="liveDiagnostic" aria-labelledby="liveDiagnosticTitle">
 <div class="media-modal-heading"><h2 id="liveDiagnosticTitle">Live destination test</h2><button type="button" id="liveDiagnosticClose" aria-label="Close" onclick="this.closest('dialog').close()">×</button></div>
@@ -306,11 +312,19 @@ details[open]>summary{margin-bottom:10px}
 <p id="transferState" role="status" aria-live="polite"></p><p id="transferCurrent" style="overflow-wrap:anywhere"></p>
 <label for="transferFileBar">Current file</label><progress id="transferFileBar" style="width:100%"></progress><p id="transferFileText"></p>
 <div id="transferOverall"><label for="transferTotalBar">Overall work processed</label><progress id="transferTotalBar" style="width:100%"></progress><p id="transferTotalText"></p></div>
-<p id="transferRate"></p><p id="transferCounts"></p><p id="transferSubs"></p><p id="transferScan"></p><p id="transferMetadata" hidden></p>
+<p id="transferItems" class="transfer-items"></p><p id="transferRate"></p><p id="transferCounts"></p><p id="transferSubs"></p><p id="transferScan"></p><p id="transferMetadata" hidden></p>
 <details><summary>Transfer log</summary><pre id="transferDetails" style="max-height:220px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere"></pre></details>
 <p id="transferReconcile" role="status"></p><p id="transferHideHelp" class="muted"></p><div class="monitor-actions"><button type="button" id="transferClose" onclick="$('transferMonitor').close()">Hide progress</button><button type="button" class="primary-action" id="transferMore" hidden onclick="transferMore()">Back to results</button></div>
 </dialog>
-<section id="transferSection" hidden><h2 id="reviewHeading">4. Review transfer</h2><p id="reviewSummary" role="status" aria-live="polite"></p><pre id="log"></pre><div class="review-actions" id="reviewActions" hidden><button type="button" onclick="cancelPreview()">Change selection</button><button class="primary-action" id="execute" disabled onclick="run()">Start copying</button></div></section><button id="backToTop" type="button" hidden title="Back to top" aria-label="Back to top"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5m-7 7 7-7 7 7"/></svg></button>
+<section id="transferSection" hidden><h2 id="reviewHeading">4. Review transfer</h2><p id="reviewSummary" role="status" aria-live="polite"></p><div id="inlineTransferProgress" hidden>
+<p id="inlineTransferState" role="status" aria-live="polite"></p>
+<p id="inlineTransferItems" class="transfer-items"></p>
+<p id="inlineTransferCurrent" class="transfer-current"></p>
+<label for="inlineTransferFileBar">Current file</label><progress id="inlineTransferFileBar" max="100" value="0"></progress><p id="inlineTransferFileText"></p>
+<label for="inlineTransferTotalBar">Overall work processed</label><progress id="inlineTransferTotalBar" max="100" value="0"></progress><p id="inlineTransferTotalText"></p>
+<p id="inlineTransferRate"></p><p id="inlineTransferCounts"></p><p id="inlineTransferSubs"></p><p id="inlineTransferScan"></p><p id="inlineTransferMetadata" hidden></p>
+<button type="button" onclick="showTransferMonitor(inlineTransferId)">View transfer details</button>
+</div><pre id="log"></pre><div class="review-actions" id="reviewActions" hidden><button type="button" onclick="cancelPreview()">Change selection</button><button class="primary-action" id="execute" disabled onclick="run()">Start copying</button></div></section><button id="backToTop" type="button" hidden title="Back to top" aria-label="Back to top"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5m-7 7 7-7 7 7"/></svg></button>
 <script>
 const csrf={{csrf|tojson}}, $=id=>document.getElementById(id);let servers={},data=null,chosen=new Set(),visible=[],job=null,updateBusy=false;async function api(path,body){let r=await fetch(path,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-CSRF':csrf},body:JSON.stringify(body)});let x=await r.json();if(r.status===401&&accountId){resetSession('Plex session expired. Please sign in again.');}if(!r.ok)throw Error(x.error||r.status);return x}async function checkForUpdate(){
  if(updateBusy||comparisonBusy||transferBusy||remoteTransferBusy||refreshingLibraries||previewBusy||swapBusy)return;
@@ -479,9 +493,10 @@ function maybeFirstComparison(){
 }
 function libraryChanged(){invalidate();updateSwapState();maybeFirstComparison();}
 function invalidate(){
+ inlineTransferId=null;$('inlineTransferProgress').hidden=true;
  clearTimeout(reconcileTimer);reconciliation.clear();
  stopComparisonStatus();
- data=null;job=null;previewSignature=null;page=1;chosen.clear();filePicks.clear();$('execute').disabled=true;$('reviewActions').hidden=true;$('transferSection').hidden=true;draw();
+ data=null;job=null;previewSignature=null;page=1;resetMediaSort();chosen.clear();filePicks.clear();$('execute').disabled=true;$('reviewActions').hidden=true;$('transferSection').hidden=true;draw();
 }
 function refreshServers(){
  const insufficient=!!accountId&&resources.length<2;
@@ -560,7 +575,7 @@ function chooseServer(k){task(async()=>{
  servers[k]=s;libs(k);updateSwapState();maybeFirstComparison();
 })}
 function selectMedia(type){if($('mediaType').value===type)return;$('mediaType').value=type;for(const button of document.querySelectorAll('[data-media]'))button.setAttribute('aria-pressed',String(button.dataset.media===type));changeMediaType();}
-function changeMediaType(){libs('a');libs('b');const type=$('mediaType').value;$('titleHeading').textContent=type==='artist'?'Artist / Track':type==='photo'?'Photo':'Movie';$('exact').checked=type==='photo'||$('exact').checked;$('exact').disabled=type==='photo';invalidate();updateSwapState();}
+function changeMediaType(){libs('a');libs('b');const type=$('mediaType').value;$('titleHeading').textContent=type==='artist'?'Track name':type==='photo'?'Photo':'Movie';$('exact').checked=type==='photo'||$('exact').checked;$('exact').disabled=type==='photo';invalidate();updateSwapState();}
 function libs(k){
  const el=$(k+'l');el.replaceChildren();
  (servers[k]?.libraries||[]).filter(n=>(servers[k]?.library_types?.[n]||'movie')===$('mediaType').value).forEach(n=>opt(el,n,n));
@@ -843,6 +858,7 @@ function updateSwapState(){
  updateSelectionActions();
 }
 function showActivity(title,summary=''){
+ inlineTransferId=null;$('inlineTransferProgress').hidden=true;
  $('transferSection').hidden=false;$('reviewHeading').textContent=title;$('reviewSummary').textContent=summary;
  $('reviewActions').hidden=true;
 }
@@ -850,6 +866,7 @@ function revealReview(){
  $('transferSection').scrollIntoView({block:'start',behavior:'smooth'});
 }
 function cancelPreview(scroll=true){
+ inlineTransferId=null;$('inlineTransferProgress').hidden=true;
  job=null;previewSignature=null;$('reviewActions').hidden=true;$('execute').disabled=true;$('reviewSummary').textContent='';
  $('transferSection').hidden=true;report('');
  if(scroll)$('selectionBar').scrollIntoView({block:'center',behavior:'smooth'});
@@ -893,7 +910,7 @@ async function recoverComparison(){
  const type=regs[0].library_types[names[0]]||'movie';
  $('mediaType').value=type;
  for(const button of document.querySelectorAll('[data-media]'))button.setAttribute('aria-pressed',String(button.dataset.media===type));
- $('titleHeading').textContent=type==='artist'?'Artist / Track':type==='photo'?'Photo':'Movie';
+ $('titleHeading').textContent=type==='artist'?'Track name':type==='photo'?'Photo':'Movie';
  $('exact').checked=type==='photo'||!!(saved.live?saved.q.exact:saved.exact);$('exact').disabled=type==='photo';
  for(const [i,k] of ['a','b'].entries()){
   resourceSelections[k]=matches[i].id;servers[k]=regs[i];libs(k);$(k+'l').value=names[i];
@@ -935,7 +952,7 @@ function compare(options={}){
   }
  });
 }
-function describe(m){return m?m.files.map(f=>f.width&&f.height&&!f.codec?[f.container||'Image',f.width+' × '+f.height,f.size==null?'unavailable':(f.size/1e6).toFixed(1)+' MB'].join(' · '):f.resolution==null&&f.audio?[f.audio.toUpperCase(),f.bitrate?f.bitrate+' kbps':null,f.sample_rate?f.sample_rate/1000+' kHz':null,f.bit_depth?f.bit_depth+'-bit':null,f.size==null?'unavailable':(f.size/1e6).toFixed(1)+' MB'].filter(Boolean).join(' · '):`${f.resolution||'?'} · ${f.size==null?'unavailable':(f.size/1e9).toFixed(2)+' GB'}`).join('; '):'Missing'}let page=1, sortColumn='title', sortDirection=1, secondaryColumn='title', secondaryDirection=1;
+function describe(m){return m?m.files.map(f=>f.width&&f.height&&!f.codec?[f.container||'Image',f.width+' × '+f.height,f.size==null?'unavailable':(f.size/1e6).toFixed(1)+' MB'].join(' · '):f.resolution==null&&f.audio?[f.audio.toUpperCase(),f.bitrate?f.bitrate+' kbps':null,f.sample_rate?f.sample_rate/1000+' kHz':null,f.bit_depth?f.bit_depth+'-bit':null,f.size==null?'unavailable':(f.size/1e6).toFixed(1)+' MB'].filter(Boolean).join(' · '):`${f.resolution||'?'} · ${f.size==null?'unavailable':(f.size/1e9).toFixed(2)+' GB'}`).join('; '):'Missing'}let page=1, sortColumn='title', sortDirection=1;
 const collator=new Intl.Collator(undefined,{numeric:true,sensitivity:'base'});
 function serverName(k){return resources.find(r=>r.id===resourceSelections[k])?.name||(k==='a'?'Source':'Destination');}
 function resolutionKey(f){
@@ -972,10 +989,10 @@ function statusText(r){
  if(r.status==='Destination only')return serverName('b')+' only';
  return r.status+(r.media_verified&&r.status!=='Identical'?' · Media SHA-256 identical':'')+(missingSubtitles(r)?' · Missing external subtitles':r.subtitle_differences?' · Subtitle differences':'')+(multipleFiles(r)?' · Multiple files':'')+(missingVersions(r)?' · Potential missing versions':'');
 }
-function movieTitle(r){const m=r.a||r.b;return m.kind==='photo'?m.title+(m.date_taken?' ('+m.date_taken+')':''):m.kind==='track'?[m.artist,m.album,m.title].filter(Boolean).join(' — ')+(m.disc||m.track?' (Disc '+(m.disc||'?')+', Track '+(m.track||'?')+')':''):m.title+' ('+(m.year??'?')+')';}
+function movieTitle(r){const m=r.a||r.b;return m.kind==='photo'?m.title+(m.date_taken?' ('+m.date_taken+')':''):m.kind==='track'?[m.title,m.artist,m.album].filter(Boolean).join(' — ')+(m.disc||m.track?' (Disc '+(m.disc||'?')+', Track '+(m.track||'?')+')':''):m.title+' ('+(m.year??'?')+')';}
 function sortValue(r,i,column=sortColumn){
  if(column==='selected')return Number(chosen.has(i));
- if(column==='title')return movieTitle(r);
+ if(column==='title')return (r.a||r.b).title;
  if(column==='status')return statusText(r);
  if(column==='addedA'||column==='addedB'){
   const date=r[column==='addedA'?'a':'b']?.added;
@@ -1000,13 +1017,9 @@ function restoreTableFontSize(){
  setTableFontSize(value);
 }
 function resetPage(){page=1;draw();}
+function resetMediaSort(){sortColumn='title';sortDirection=1;}
 function sortBy(column){
  sortDirection=sortColumn===column?-sortDirection:column.startsWith('added')?-1:1;sortColumn=column;resetPage();
-}
-function setSecondarySort(value){
- const [column,direction]=value.split(':');
- if(!['title','addedA','addedB','none'].includes(column))return;
- secondaryColumn=column;secondaryDirection=direction==='-1'?-1:1;resetPage();
 }
 function compareSortValues(a,b,direction){
  if(a===null||b===null)return a===null?(b===null?0:1):-1;
@@ -1014,8 +1027,8 @@ function compareSortValues(a,b,direction){
 }
 function compareSortRows(x,y){
  let result=compareSortValues(sortValue(x.r,x.i),sortValue(y.r,y.i),sortDirection);
- if(!result&&secondaryColumn!=='none'&&secondaryColumn!==sortColumn)
-  result=compareSortValues(sortValue(x.r,x.i,secondaryColumn),sortValue(y.r,y.i,secondaryColumn),secondaryDirection);
+ if(!result&&sortColumn!=='title')
+  result=compareSortValues(sortValue(x.r,x.i,'title'),sortValue(y.r,y.i,'title'),1);
  return result||x.i-y.i;
 }
 function goPage(n){page=n;draw();$('resultsSection').scrollIntoView({block:'start'});}
@@ -1151,15 +1164,12 @@ function draw(){
  $('savedComparisonNotice').textContent=data?.saved_at?'Saved comparison from '+new Date(data.saved_at*1000).toLocaleString()+'. Select Compare libraries to refresh and enable transfers.':'';
  $('liveDiagnosticButton').hidden=!hasRows||$('mediaType').value!=='movie';
  $('databaseComparisonNotice').hidden=!hasRows||$('mediaType').value!=='movie';
- $('resultsSection').hidden=!(data||comparisonStatus);for(const id of ['resultFilters','selectionBar','pageSizeControl','secondarySortControl','fontSizeControl','resultsScroll','pagination','transferPreviewButton'])$(id).hidden=!hasRows;$('advancedActions').hidden=!hasRows||$('mediaType').value!=='movie';updateSelectionActions();
+ $('resultsSection').hidden=!(data||comparisonStatus);for(const id of ['resultFilters','selectionBar','pageSizeControl','fontSizeControl','resultsScroll','pagination','transferPreviewButton'])$(id).hidden=!hasRows;$('advancedActions').hidden=!hasRows||$('mediaType').value!=='movie';updateSelectionActions();
  $('collectionButton').hidden=!hasRows||$('mediaType').value!=='movie';
  const el=$('rows'),nav=$('pagination');el.replaceChildren();nav.replaceChildren();visible=[];
  const movies=$('mediaType').value==='movie';
- $('secondarySortControl').hidden=!hasRows||!movies;
  $('sortAddedA').hidden=$('sortAddedB').hidden=!movies;
- for(const option of $('secondarySort').options)option.disabled=!movies&&option.value.startsWith('added');
  if(!movies&&sortColumn.startsWith('added')){sortColumn='title';sortDirection=1;}
- if(!movies&&secondaryColumn.startsWith('added')){secondaryColumn='title';secondaryDirection=1;$('secondarySort').value='title:1';}
  for(const th of $('resultsScroll').querySelectorAll('thead th'))th.setAttribute('aria-sort','none');
  for(const key of ['selected','title','a','b','addedA','addedB','status']){
   const arrow=$('sort_'+key),active=sortColumn===key;
@@ -1404,7 +1414,7 @@ function preview(){
    report(job);$('reviewActions').hidden=false;revealReview();
   }finally{previewBusy=false;updateSwapState();}
  });
-}let monitoredTransfer=null,activeTransfer=null,transferPollTimer=null,transferPolling=false,transferGeneration=0;
+}let monitoredTransfer=null,activeTransfer=null,inlineTransferId=null,transferPollTimer=null,transferPolling=false,transferGeneration=0;
 const reconciliation=new Map();let reconcileTimer=null;
 function formatBytes(n){
  if(n==null||!Number.isFinite(n))return 'Unknown';
@@ -1424,28 +1434,50 @@ function setTransferBar(id,value,max,complete=false){
  bar.max=100;bar.value=percent;
  return (Math.floor(percent*10)/10).toFixed(1)+'%';
 }
-function renderTransfer(j){
- $('transferMore').hidden=j.state==='running'||j.state==='preview';
+function formatTransferItems(p){
+ const labels={movie:'Movies',video:'Videos',track:'Music tracks',photo:'Photos',media:'Media items'};
+ return Object.entries(p.media_items||{}).map(([kind,c])=>{
+  const ready=c.copied+c.identical;
+  const remaining=Math.max(0,c.total-ready-c.failed);
+  return (labels[kind]||'Media items')+': '+ready+' of '+c.total+' ready · '+c.copied+' transferred · '+c.identical+' already present'+(c.failed?' · '+c.failed+' need attention':'')+(remaining?' · '+remaining+' remaining':'');
+ }).join(' | ');
+}
+function renderTransferProgress(j,prefix){
  const p=j.progress||{},running=j.state==='running';
+ const id=suffix=>prefix+suffix,el=suffix=>$(id(suffix));
+ el('State').textContent=running?'In progress — '+(p.phase||'starting'):j.state==='completed'?'Transfer complete':j.state==='completed with issues'&&p.total>0&&!p.failed&&p.metadata_failed?'Files transferred — movie information needs attention':j.state==='completed with issues'?'Transfer finished with issues':j.state;
+ el('Current').textContent=p.current?'File '+p.index+' of '+p.total+': '+p.current:'';
+ const finished=(p.copied||0)+(p.skipped||0)+(p.failed||0);
+ const allProcessed=p.total>0&&finished>=p.total&&!p.current;
+ const filePercent=setTransferBar(id('FileBar'),p.bytes,p.size,allProcessed);
+ el('FileText').textContent=p.current?formatBytes(p.bytes)+' / '+formatBytes(p.size)+' · '+filePercent+(p.size==null?' (size pending)':''):allProcessed?'File processing finished':'';
+ const processed=(p.finished_bytes||0)+(p.bytes||0);
+ const overallPercent=setTransferBar(id('TotalBar'),processed,p.total_bytes,allProcessed);
+ el('TotalText').textContent=overallPercent+' · '+formatBytes(processed)+' / '+formatBytes(p.total_bytes)+' known bytes processed'+(p.unknown_sizes?' · estimated; '+p.unknown_sizes+' file(s) with unknown size':'')+' (includes completed skips or failures)';
+ el('Rate').hidden=!(running&&p.speed>0);el('Rate').textContent=running&&p.speed>0?formatBytes(p.speed)+'/s · estimated remaining copy time (known bytes): '+formatETA(p.total_bytes==null?NaN:Math.max(0,p.total_bytes-processed)/p.speed):'Copy speed and ETA available while writing data.';
+ el('Items').textContent=formatTransferItems(p);
+ el('Counts').textContent='Files: '+(p.total||0)+' total'+(p.media_total!=null?' ('+p.media_total+' media, '+p.subtitle_total+' sidecars/subtitles)':'')+' · '+(p.copied||0)+' copied · '+(p.skipped||0)+' identical/skipped · '+(p.failed||0)+' failed · '+Math.max(0,(p.total||0)-(p.copied||0)-(p.skipped||0)-(p.failed||0))+' remaining';
+ el('Subs').textContent='External subtitles: '+(p.subtitle_copied||0)+' copied · '+(p.subtitle_skipped||0)+' identical · '+(p.subtitle_failed||0)+' failed';
+ el('Scan').hidden=!p.scan||p.scan==='not requested';
+ el('Scan').textContent=el('Scan').hidden?'':'Destination library scan: '+p.scan;
+ el('Metadata').hidden=p.metadata_total==null;el('Metadata').textContent=p.metadata_total==null?'':'Movie information: '+(p.metadata_done||0)+' of '+p.metadata_total+' verified'+(p.metadata_failed?' · '+p.metadata_failed+' need attention':'');
+}
+function renderTransfer(j){
+ const p=j.progress||{},running=j.state==='running';
+ $('transferMore').hidden=running||j.state==='preview';
  $('transferClose').textContent=running?'Hide progress':'Close';
  $('transferHideHelp').textContent=running?'You can hide this window. Your transfer will continue in the background.':'';
- $('transferOverall').hidden=Number(p.total||0)<=1;
- $('transferState').textContent=running?'In progress — '+(p.phase||'starting'):j.state==='completed'?'Transfer complete':j.state==='completed with issues'&&p.total>0&&!p.failed&&p.metadata_failed?'Files transferred — movie information needs attention':j.state==='completed with issues'?'Transfer finished with issues':j.state;
- $('transferCurrent').textContent=p.current?'File '+p.index+' of '+p.total+': '+p.current:'';
- const finished=(p.copied||0)+(p.skipped||0)+(p.failed||0);
- const allProcessed=!running&&p.total>0&&finished>=p.total;
- const filePercent=setTransferBar('transferFileBar',p.bytes,p.size,allProcessed);
- $('transferFileText').textContent=p.current?formatBytes(p.bytes)+' / '+formatBytes(p.size)+' · '+filePercent+(p.size==null?' (size pending)':''):allProcessed?'File processing finished':'';
- const processed=(p.finished_bytes||0)+(p.bytes||0);
- const overallPercent=setTransferBar('transferTotalBar',processed,p.total_bytes,allProcessed);
- $('transferTotalText').textContent=overallPercent+' · '+formatBytes(processed)+' / '+formatBytes(p.total_bytes)+' known bytes processed'+(p.unknown_sizes?' · estimated; '+p.unknown_sizes+' file(s) with unknown size':'')+' (includes completed skips or failures)';
- $('transferRate').hidden=!(running&&p.speed>0);$('transferRate').textContent=running&&p.speed>0?formatBytes(p.speed)+'/s · estimated remaining copy time (known bytes): '+formatETA(p.total_bytes==null?NaN:Math.max(0,p.total_bytes-processed)/p.speed):'Copy speed and ETA available while writing data.';
- $('transferCounts').textContent='Files: '+(p.total||0)+' total'+(p.media_total!=null?' ('+p.media_total+' media, '+p.subtitle_total+' sidecars/subtitles)':'')+' · '+(p.copied||0)+' copied · '+(p.skipped||0)+' identical/skipped · '+(p.failed||0)+' failed · '+Math.max(0,(p.total||0)-(p.copied||0)-(p.skipped||0)-(p.failed||0))+' remaining';
- $('transferSubs').textContent='External subtitles: '+(p.subtitle_copied||0)+' copied · '+(p.subtitle_skipped||0)+' identical · '+(p.subtitle_failed||0)+' failed';
- $('transferScan').hidden=!p.scan||p.scan==='not requested';
- $('transferScan').textContent=$('transferScan').hidden?'':'Destination library scan: '+p.scan;
- $('transferMetadata').hidden=p.metadata_total==null;$('transferMetadata').textContent=p.metadata_total==null?'':'Movie information: '+(p.metadata_done||0)+' of '+p.metadata_total+' verified'+(p.metadata_failed?' · '+p.metadata_failed+' need attention':'');
+ renderTransferProgress(j,'transfer');
  $('transferDetails').textContent=(p.metadata_total!=null?'Metadata: '+(p.metadata_done||0)+' verified · '+(p.metadata_failed||0)+' failed/pending · '+p.metadata_total+' movies\n\n':'')+(j.log||[]).join('\n');
+}
+function showInlineTransfer(id,j){
+ if(inlineTransferId!==id){
+  showActivity('4. Transfer progress','');
+  inlineTransferId=id;
+ }
+ $('transferSection').hidden=false;
+ $('inlineTransferProgress').hidden=false;
+ renderTransferProgress(j,'inlineTransfer');
 }
 async function refreshTransferredRows(id){
  if(!data||!id)return;
@@ -1473,6 +1505,9 @@ async function refreshTransferredRows(id){
   draw();
   state.busy=false;state.pending=result.pending;state.done=!result.pending&&!result.metadata_pending;
   $('transferReconcile').textContent=result.notice||([result.pending?result.pending+' selected movie(s) awaiting Plex recognition.':'',result.metadata_pending?result.metadata_pending+' movie(s) awaiting verified date added / watched status.':''].filter(Boolean).join(' ')||'Selected movie comparisons and movie information updated.');
+  if(inlineTransferId===id){
+   try{const latest=await api('/job/'+id);if(inlineTransferId===id){renderTransferProgress(latest,'inlineTransfer');report(latest);}}catch(e){}
+  }
   if((result.pending||result.metadata_pending)&&state.attempts<12){
    clearTimeout(reconcileTimer);
    reconcileTimer=setTimeout(()=>{if(data?.id===plan&&!transferBusy&&!comparisonBusy)refreshTransferredRows(id);},10000);
@@ -1503,11 +1538,11 @@ async function pollTransfer(){
    if(entry&&j.started)entry.textContent=new Date(j.started*1000).toLocaleString()+' — '+j.state;
    if(id===monitoredTransfer)renderTransfer(j);
    if(id===activeTransfer){
-    report(j);
+    showInlineTransfer(id,j);report(j);
     if(j.state!=='running'){activeTransfer=null;transferBusy=false;updateSwapState();refreshTransferredRows(id);}
    }
   }
- }catch(e){if(generation===transferGeneration)$('transferState').textContent='Unable to retrieve status: '+e.message+' — retrying';}
+ }catch(e){if(generation===transferGeneration){const message='Unable to retrieve status: '+e.message+' — retrying';$('transferState').textContent=message;if(activeTransfer&&inlineTransferId===activeTransfer)$('inlineTransferState').textContent=message;}}
  finally{transferPolling=false;}
  if(!activeTransfer&&!$('transferMonitor').open&&transferPollTimer!==null){clearInterval(transferPollTimer);transferPollTimer=null;}
 }
@@ -1537,7 +1572,7 @@ async function restoreTransferHistory(){
   const list=await api('/transfer/history');
   $('transferMonitorButton').hidden=!list.length;
   const running=list.find(j=>j.state==='running');
-  if(running){activeTransfer=running.id;monitoredTransfer=running.id;transferBusy=true;updateSwapState();startTransferPolling();}
+  if(running){activeTransfer=running.id;monitoredTransfer=running.id;transferBusy=true;updateSwapState();showInlineTransfer(running.id,running);startTransferPolling();}
  }catch(e){}
 }
 function run(){task(async()=>{
@@ -1545,7 +1580,7 @@ function run(){task(async()=>{
  if(!confirm('Start copying from '+serverName('a')+' to '+serverName('b')+'? Existing files will not be overwritten.'))return;
  const id=job.id;transferBusy=true;updateSwapState();$('execute').disabled=true;
  try{await api('/run',{id});}catch(e){transferBusy=false;updateSwapState();throw e;}
- previewSignature=null;job=null;showActivity('Transfer activity','View progress or past transfers using Transfer history.');activeTransfer=id;monitoredTransfer=id;transferGeneration++;$('transferMore').hidden=true;$('transferReconcile').textContent='';
+ previewSignature=null;job=null;report('');activeTransfer=id;monitoredTransfer=id;showInlineTransfer(id,{state:'running',progress:{phase:'starting'}});transferGeneration++;$('transferMore').hidden=true;$('transferReconcile').textContent='';
  $('transferState').textContent='Starting transfer…';
  await showTransferMonitor(id);
 })}

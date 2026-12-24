@@ -164,10 +164,22 @@ set `PLEXBRIDGE_PORT` to a different local port before launching.
 
 ### Sort your comparison results
 
-Click the **Movie** heading to sort alphabetically. In either server column,
+New comparisons start sorted A–Z by movie/video title, track name, or photo
+name. Click the title heading to reverse the sort. In either server column,
 click **Added date** to sort newest to oldest; click it again for oldest first.
 Click **Size** to sort by total reported media size. Unknown or missing added
-dates appear last in either direction. Use **Then by** above the table to sort
-ties by movie name or either server's added date independently. Sorting is
-applied to all filtered results before pagination and does not change which
-movies or versions are selected.
+dates appear last in either direction. Ties are automatically sorted by title.
+Sorting is applied to all filtered results before pagination and does not change
+which movies or versions are selected. The table starts with 10 rows per page;
+choose another page size or All using the Rows per page control.
+
+### Follow a transfer
+
+The transfer section shows the current phase, current file and overall work
+progress bars, and counts of planned media items ready at the destination.
+Newly transferred items and verified identical items are counted separately.
+A movie with multiple selected media files counts once, after all selected
+media files are copied or verified identical; subtitles are counted separately.
+The bars measure file processing, not Plex scan or metadata completion. You
+can hide the progress dialog and continue to follow the same active transfer
+on the main page, or reopen details using View transfer details.

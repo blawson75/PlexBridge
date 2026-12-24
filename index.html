@@ -112,6 +112,10 @@ button:not(:disabled):active{filter:brightness(1.15)}
 #smbDialog .wizard-help{font-size:12px;color:#bbc4cf;line-height:1.5}
 #smbStatus{color:#e5a00d;min-height:1.3em;overflow-wrap:anywhere}
 .wizard-actions{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:5px}
+
+#backToTop{position:fixed;right:calc(18px + env(safe-area-inset-right, 0px));bottom:calc(18px + env(safe-area-inset-bottom, 0px));z-index:20;width:48px;height:48px;margin:0;padding:0;display:grid;place-items:center;border-radius:50%;background:#e5a00d;color:#171b21;border:1px solid #ffc44d;box-shadow:0 3px 12px #0006}
+#backToTop[hidden]{display:none!important}
+#backToTop svg{width:24px;height:24px}
 </style><style>
 html.busy, html.busy * {
     cursor: wait !important;
@@ -306,7 +310,8 @@ details[open]>summary{margin-bottom:10px}
 <details><summary>Transfer log</summary><pre id="transferDetails" style="max-height:220px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere"></pre></details>
 <p id="transferReconcile" role="status"></p><p id="transferHideHelp" class="muted"></p><div class="monitor-actions"><button type="button" id="transferClose" onclick="$('transferMonitor').close()">Hide progress</button><button type="button" class="primary-action" id="transferMore" hidden onclick="transferMore()">Back to results</button></div>
 </dialog>
-<section id="transferSection" hidden><h2 id="reviewHeading">4. Review transfer</h2><p id="reviewSummary" role="status" aria-live="polite"></p><pre id="log"></pre><div class="review-actions" id="reviewActions" hidden><button type="button" onclick="cancelPreview()">Change selection</button><button class="primary-action" id="execute" disabled onclick="run()">Start copying</button></div></section><script>
+<section id="transferSection" hidden><h2 id="reviewHeading">4. Review transfer</h2><p id="reviewSummary" role="status" aria-live="polite"></p><pre id="log"></pre><div class="review-actions" id="reviewActions" hidden><button type="button" onclick="cancelPreview()">Change selection</button><button class="primary-action" id="execute" disabled onclick="run()">Start copying</button></div></section><button id="backToTop" type="button" hidden title="Back to top" aria-label="Back to top"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5m-7 7 7-7 7 7"/></svg></button>
+<script>
 const csrf={{csrf|tojson}}, $=id=>document.getElementById(id);let servers={},data=null,chosen=new Set(),visible=[],job=null,updateBusy=false;async function api(path,body){let r=await fetch(path,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-CSRF':csrf},body:JSON.stringify(body)});let x=await r.json();if(r.status===401&&accountId){resetSession('Plex session expired. Please sign in again.');}if(!r.ok)throw Error(x.error||r.status);return x}async function checkForUpdate(){
  if(updateBusy||comparisonBusy||transferBusy||remoteTransferBusy||refreshingLibraries||previewBusy||swapBusy)return;
  const button=$('checkUpdate'),message=$('updateMessage');
@@ -1606,6 +1611,19 @@ setInterval(async()=>{
   else {$('signOut').disabled=state.running||state.busy;remoteTransferBusy=!!state.running;updateSwapState();}
  }catch(e){}finally{sessionCheckBusy=false;}
 },5000);
+
+(function initBackToTop(){
+ const button=document.getElementById('backToTop');
+ const header=document.querySelector('.app-header');
+ const update=()=>{button.hidden=header.getBoundingClientRect().bottom>0;};
+ window.addEventListener('scroll',update,{passive:true});
+ window.addEventListener('resize',update,{passive:true});
+ if('ResizeObserver' in window)new ResizeObserver(update).observe(header);
+ button.addEventListener('click',()=>{
+  window.scrollTo({top:0,behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
+ });
+ update();
+})();
 restoreTableFontSize();
 restoreUpdateMessage();
 restoreSession();

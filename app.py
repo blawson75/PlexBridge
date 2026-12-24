@@ -14,10 +14,12 @@ from plex_login import LoginRegistry
 from storage import mounted_storage, candidates
 from smb_storage import Destination, relative_path, discover_mappings, storage_error, test_login
 import ipaddress
+import comparison_store as comparison_store
 from urllib.parse import urlsplit
 SMB_DESTINATIONS={}
 SMB_SOURCES={}
 COMPARISONS={}
+COMPARE_JOBS={}
 LOGIN=LoginRegistry()
 SESSION_LOCK=threading.RLock()
 LAST_ACTIVE={}; SESSION_TIMEOUT={}; ACTIVE_REQUESTS={}; STREAMS={}
@@ -72,7 +74,7 @@ def library_items(section,maxresults=None):
     if section.type=='movie': return section.all(**options)
     raise ValueError('Choose a movie or music library')
 
-def comparison_movie_details(section,items,batch_size=40):
+def comparison_movie_details(section,items,batch_size=40,progress=None):
     """Fetch full movie metadata in bounded groups, falling back to normal lazy loads."""
     if not items: return []
     def complete_detail(original,detail):
@@ -113,22 +115,46 @@ def comparison_movie_details(section,items,batch_size=40):
                 detail._autoReload=False
                 completed.append(detail)
             hydrated.extend(completed); fallbacks+=group_fallbacks; batches+=1
+            if progress: progress(len(hydrated),len(items))
         except Exception as exc:
             app.logger.info('Batch movie metadata unavailable (%s); using standard retrieval',type(exc).__name__)
             hydrated.extend(items[start:]); fallbacks+=len(items)-start; break
     app.logger.info('Comparison movie detail batches: %d requests, %d item fallbacks',batches,fallbacks)
     return hydrated
 
-def inventory(s,library,section=None,progress=None,items=None,batch_details=False,database_only=False):
+def inventory(s,library,section=None,progress=None,items=None,batch_details=False,database_only=False,cache_scope=None,detail_progress=None,refresh_cache=False):
     section=section if section is not None else connect(s).library.section(library)
     rows=[]
     started=time.monotonic()
     items=library_items(section) if items is None else items
     app.logger.info('Comparison library retrieval: %d entries in %.2fs',len(items),time.monotonic()-started)
     started=time.monotonic()
-    if batch_details and section.type=='movie': items=comparison_movie_details(section,items)
+    cached={}; records=[]; hits={}; fingerprints={}
+    if cache_scope:
+        try: cached={} if refresh_cache else comparison_store.load_cache(*cache_scope)
+        except Exception: app.logger.warning('Comparison cache unavailable')
+        for item in items:
+            k=str(item.ratingKey); f=comparison_store.fingerprint(item)
+            fingerprints[k]=f
+            if f and k in cached and cached[k][0]==f: hits[k]=cached[k]
+    if batch_details and section.type=='movie':
+        changed=[m for m in items if str(m.ratingKey) not in hits]
+        hydrated=comparison_movie_details(section,changed,progress=detail_progress)
+        by_key={str(m.ratingKey):m for m in hydrated}
+        items=[by_key.get(str(m.ratingKey),m) for m in items]
     if progress: progress(0,len(items))
     for m in items:
+        k=str(m.ratingKey)
+        if k in hits:
+            f,updated,row=hits[k]
+            rows.append(row); records.append((k,f,updated,row))
+            if progress and (len(rows)%25==0 or len(rows)==len(items)): progress(len(rows),len(items))
+            continue
+        # Full detail responses have optional empty fields; avoid repeated lazy
+        # reloads for fields that do not apply to movies.
+        if batch_details and section.type=='movie' and getattr(m,'_autoReload',True):
+            m=m._server.fetchItem(int(m.ratingKey),params={'includeGuids':1})
+            m._autoReload=False
         files=[]
         for media in m.media:
             for part in media.parts:
@@ -139,6 +165,12 @@ def inventory(s,library,section=None,progress=None,items=None,batch_details=Fals
                     files[-1]['external_subtitles']=plex_subtitle_candidates(part) if raw is not None and raw.findall('Stream') else None
         rows.append({'key':str(m.ratingKey),'title':m.title,'kind':{'artist':'track','photo':'photo'}.get(section.type,'movie'),'date_taken':str(getattr(m,'originallyAvailableAt',None) or ''),'artist':getattr(m,'originalTitle',None) or getattr(m,'grandparentTitle',''),'album_artist':getattr(m,'grandparentTitle',''),'album':getattr(m,'parentTitle',''),'track':getattr(m,'index',None),'disc':getattr(m,'parentIndex',None),'year':getattr(m,'year',None),'edition':getattr(m,'editionTitle',None) or '', 'ids':sorted(g.id for g in (getattr(m,'guids',None) or [])), 'files':files,'collections':sorted(c.tag for c in (getattr(m,'collections',None) or [])),'summary':getattr(m,'summary',None) or '', 'watched':bool(getattr(m,'viewCount',0)), 'added':m.addedAt.isoformat() if getattr(m,'addedAt',None) else None})
         if progress and (len(rows)%25==0 or len(rows)==len(items)): progress(len(rows),len(items))
+        if cache_scope and fingerprints.get(k):
+            records.append((k,fingerprints[k],time.time(),rows[-1]))
+    if cache_scope:
+        try: comparison_store.save_cache(*cache_scope,records)
+        except Exception: app.logger.warning('Could not save comparison cache')
+        app.logger.info('Comparison cache: %d reused / %d entries',len(hits),len(items))
     app.logger.info('Comparison metadata extraction: %d entries in %.2fs',len(rows),time.monotonic()-started)
     return rows
 
@@ -310,7 +342,10 @@ def discover():
     return list(found.values())
 
 def running_transfer(owner):
-    return any(j['state']=='running' and SERVERS.get(j['q']['a'],{}).get('owner')==owner for j in JOBS.values())
+    return any(j['state']=='running' and SERVERS.get(j['q']['a'],{}).get('owner')==owner for j in list(JOBS.values()))
+
+def running_comparison(owner):
+    return any(k[0]==owner for k in list(COMPARISONS))
 
 def clear_owner(owner):
     # Called under SESSION_LOCK, only when no protected operation is active.
@@ -323,6 +358,7 @@ def clear_owner(owner):
     for key in owned: SERVERS.pop(key,None)
     LAST_ACTIVE.pop(owner,None); SESSION_TIMEOUT.pop(owner,None)
     for key in [k for k in COMPARISONS if k[0]==owner]: COMPARISONS.pop(key,None)
+    COMPARE_JOBS.pop(owner,None)
     callbacks=list(STREAMS.pop(owner,{}).values())
     for key,config in list(SMB_DESTINATIONS.items()):
         if key[0]==owner:
@@ -335,7 +371,7 @@ def clear_owner(owner):
 def expired(owner):
     return (owner in LAST_ACTIVE and
             time.monotonic()-LAST_ACTIVE[owner]>=60*SESSION_TIMEOUT.get(owner,DEFAULT_TIMEOUT)
-            and not ACTIVE_REQUESTS.get(owner) and not running_transfer(owner))
+            and not ACTIVE_REQUESTS.get(owner) and not running_transfer(owner) and not running_comparison(owner))
 
 def close_streams(callbacks):
     for callback in callbacks:
@@ -360,9 +396,9 @@ def guard():
     with SESSION_LOCK:
         if expired(owner): callbacks=clear_owner(owner)
         signed=LOGIN.owns_session(owner)
-        if signed and endpoint not in ('session_status','logout','job','media_preview','static','home'):
+        if signed and endpoint not in ('session_status','logout','job','comparison_status','media_preview','static','home'):
             LAST_ACTIVE[owner]=time.monotonic()
-        if signed and endpoint not in ('session_status','logout','job','media_preview','static','home'):
+        if signed and endpoint not in ('session_status','logout','job','comparison_status','media_preview','static','home'):
             ACTIVE_REQUESTS[owner]=ACTIVE_REQUESTS.get(owner,0)+1
             from flask import g
             g.active_owner=owner
@@ -387,7 +423,7 @@ def session_status():
     with SESSION_LOCK:
         info=LOGIN.account_info(owner)
         return jsonify(signed=bool(info),account=info,timeout=SESSION_TIMEOUT.get(owner,DEFAULT_TIMEOUT),
-                       running=running_transfer(owner),busy=bool(ACTIVE_REQUESTS.get(owner)))
+                       running=running_transfer(owner),busy=bool(ACTIVE_REQUESTS.get(owner)) or running_comparison(owner))
 
 @app.post('/session/activity')
 def session_activity():
@@ -404,7 +440,7 @@ def session_settings():
 def logout():
     owner=session.get('owner')
     with SESSION_LOCK:
-        if running_transfer(owner) or ACTIVE_REQUESTS.get(owner):
+        if running_transfer(owner) or running_comparison(owner) or ACTIVE_REQUESTS.get(owner):
             return jsonify(error='Wait for active operations to finish before signing out'),409
         callbacks=clear_owner(owner)
     close_streams(callbacks)
@@ -447,7 +483,9 @@ def login_register():
     if root is not None and not any(q['prefix'] in l.locations and len(l.locations)==1 for l in sections): raise ValueError('Choose a reported Plex library location')
     key=secrets.token_hex(8)
     SERVERS[key]={'connection':p,'owner':session['owner'],'prefix':q.get('prefix',''),'root':str(root) if root else None}
-    return jsonify(id=key,name=p.friendlyName,libraries=[l.title for l in sections if root is None or (q['prefix'] in l.locations and len(l.locations)==1)],library_types={l.title:l.type for l in sections},storage=bool(root))
+    registration=dict(id=key,name=p.friendlyName,libraries=[l.title for l in sections if root is None or (q['prefix'] in l.locations and len(l.locations)==1)],library_types={l.title:l.type for l in sections},storage=bool(root))
+    SERVERS[key]['registration']=registration
+    return jsonify(registration)
 @app.post('/storage/detect')
 def storage_detect():
     q=request.json
@@ -474,7 +512,7 @@ def mark_previous_transfers(rows,q,jobs):
         for n,op in enumerate(job['ops']):
             if op.get('sidecar') or job.get('outcomes',{}).get(n,{}).get('result') not in ('copied','identical'): continue
             if op.get('rating_key') and op.get('part_id'):
-                known.add((op['rating_key'],op['part_id'],op.get('src'),op.get('size')))
+                known.add((op['rating_key'],op['part_id'],op.get('plex_path',op.get('src')),op.get('size')))
     for row in rows:
         a=row.get('a')
         if not a or row['status']=='Ambiguous': continue
@@ -491,12 +529,20 @@ def compare_request(q,owner,progress):
     sa,sb=SERVERS[q['a']],SERVERS[q['b']]
     if any(s['owner']!=owner for s in (sa,sb)): abort(403)
     progress('Verifying Plex server ownership')
+    account=LOGIN.stable_account(owner)
     from concurrent.futures import ThreadPoolExecutor
     def load(side,server,library):
         started=time.monotonic()
         section=connect(server).library.section(library)
         app.logger.info('Comparison %s ownership and library lookup: %.2fs',side,time.monotonic()-started)
-        items=inventory(server,library,section,batch_details=True,database_only=not q.get('exact'))
+        label='Source' if side=='a' else 'Destination'
+        progress(label+': reading Plex library')
+        cache_scope=None
+        if account and section.type=='movie' and not q.get('exact'):
+            cache_scope=(account,json.dumps([server['connection'].machineIdentifier,str(section.key),server.get('prefix'),server.get('root')]))
+        items=inventory(server,library,section,batch_details=True,database_only=not q.get('exact'),cache_scope=cache_scope,refresh_cache=bool(q.get('full')),
+                        progress=lambda n,t:progress(f'{label}: processing records {n}/{t}',side,n,t),
+                        detail_progress=lambda n,t:progress(f'{label}: retrieving changed details {n}/{t}'))
         app.logger.info('Comparison %s library ready: %d entries in %.2fs',side,len(items),time.monotonic()-started)
         return section.type,items,section.locations
     with ThreadPoolExecutor(max_workers=2) as pool:
@@ -513,7 +559,7 @@ def compare_request(q,owner,progress):
                 f['sha256']=digest(Path(f['path']))
     progress('Matching library entries')
     started=time.monotonic()
-    rows=compare(a,b)
+    rows=compare(a,b,progress=lambda n,t:progress(f'Matching library entries {n}/{t}'))
     app.logger.info('Comparison indexed matching: %d rows in %.2fs',len(rows),time.monotonic()-started)
     if q.get('exact'):
         started=time.monotonic()
@@ -539,7 +585,12 @@ def compare_request(q,owner,progress):
         mark_previous_transfers(rows,q,JOBS.values())
     progress('Preparing comparison results')
     key=secrets.token_hex(12); PLANS[key]=(q,rows)
-    response=jsonify(id=key,rows=rows,counts={'a':len(a),'b':len(b)})
+    result=dict(id=key,rows=rows,counts={'a':len(a),'b':len(b)})
+    if account:
+        try:
+            comparison_store.save_snapshot(account,dict(result=dict(result,id=None), libraries=[q['al'],q['bl']], machines=[sa['connection'].machineIdentifier,sb['connection'].machineIdentifier],media_type=ta,exact=bool(q.get('exact'))))
+        except Exception: app.logger.warning('Could not save comparison snapshot')
+    response=jsonify(result)
     app.logger.info('Comparison result preparation: %.2fs',time.monotonic()-started)
     return response
 @app.post('/compare')
@@ -548,15 +599,100 @@ def comparison():
     token=secrets.token_hex(16)
     key=(owner,token)
     with LOCK:
-        if any(k[0]==owner for k in COMPARISONS): raise ValueError('A comparison is already running')
+        if running_transfer(owner) or running_comparison(owner): raise ValueError('A comparison or transfer is already running')
         COMPARISONS[key]=True
     started=time.monotonic()
-    def progress(phase):
+    def progress(phase,*args):
         app.logger.info('Comparison stage: %s (%.2fs elapsed)',phase,time.monotonic()-started)
     try: return compare_request(q,owner,progress)
     finally:
         app.logger.info('Comparison request finished in %.2fs',time.monotonic()-started)
         with LOCK: COMPARISONS.pop(key,None)
+
+@app.post('/compare/start')
+def start_comparison():
+    q=dict(request.json); owner=session['owner']
+    if any(SERVERS.get(q.get(k),{}).get('owner')!=owner for k in ('a','b')): abort(403)
+    token=secrets.token_hex(16); key=(owner,token)
+    with LOCK:
+        if running_transfer(owner) or running_comparison(owner): raise ValueError('Wait for the active operation to finish')
+        COMPARISONS[key]=True
+        state={'token':token,'state':'running','phase':'Starting comparison','q':q,'progress':{}}
+        COMPARE_JOBS[owner]=state
+    def progress(phase,side=None,n=None,total=None):
+        with LOCK:
+            state['phase']=phase
+            if side: state['progress'][side]={'done':n,'total':total}
+    def worker():
+        try:
+            with app.app_context():
+                result=compare_request(q,owner,progress).get_json()
+            with SESSION_LOCK:
+                LAST_ACTIVE[owner]=time.monotonic()
+                with LOCK:
+                    COMPARISONS.pop(key,None)
+                    state.update(state='completed',result=result,phase='Comparison finished')
+        except Exception as exc:
+            app.logger.exception('Background comparison failed')
+            with LOCK: state.update(state='failed',error=str(exc) if isinstance(exc,ValueError) else 'Comparison failed ('+type(exc).__name__+')')
+            with SESSION_LOCK:
+                LAST_ACTIVE[owner]=time.monotonic()
+                with LOCK: COMPARISONS.pop(key,None)
+    try: threading.Thread(target=worker,daemon=True).start()
+    except Exception:
+        with LOCK:
+            COMPARISONS.pop(key,None); COMPARE_JOBS.pop(owner,None)
+        raise
+    return jsonify(token=token)
+
+@app.get('/compare/status/<token>')
+def comparison_status(token):
+    owner=session['owner']
+    with LOCK:
+        state=COMPARE_JOBS.get(owner)
+        if not state or state['token']!=token: return jsonify(error='Comparison is no longer available'),404
+        payload=dict(state,progress=dict(state['progress']))
+        if state['state']=='completed' and state['result']['id'] in PLANS:
+            payload['result']=dict(state['result'],rows=PLANS[state['result']['id']][1])
+    return jsonify(payload)
+
+@app.get('/compare/recover')
+def recover_comparison():
+    owner=session['owner']; account=LOGIN.stable_account(owner)
+    with LOCK: state=COMPARE_JOBS.get(owner)
+    if state and state['state'] in ('running','completed'):
+        q=state['q']
+        if all(SERVERS.get(q[k],{}).get('owner')==owner for k in ('a','b')):
+            machines=[SERVERS[q[k]]['connection'].machineIdentifier for k in ('a','b')]
+            return jsonify(live=True,token=state['token'],q=q,machines=machines,registrations=[SERVERS[q[k]].get('registration') for k in ('a','b')])
+    try: saved=comparison_store.load_snapshot(account) if account else None
+    except Exception: saved=None
+    # A saved result is read-only, and may only be recovered by the original
+    # authenticated account while it still owns both Plex servers.
+    if saved and all(LOGIN.verify(owner,m) for m in saved['machines']):
+        return jsonify(live=False,**saved)
+    return jsonify(live=False)
+
+def update_saved_comparison(owner,plan,rows):
+    state=COMPARE_JOBS.get(owner)
+    if not state or state.get('result',{}).get('id')!=plan: return
+    account=LOGIN.stable_account(owner)
+    if not account: return
+    q=state['q']
+    try:
+        saved=comparison_store.load_snapshot(account)
+        if not saved or saved['machines']!=[SERVERS[q[k]]['connection'].machineIdentifier for k in ('a','b')] or saved['libraries']!=[q['al'],q['bl']]: return
+        saved.pop('saved_at',None)
+        saved['result']['rows']=rows
+        saved['result']['counts']={'a':len({r['a']['key'] for r in rows if r['a']}),'b':len({r['b']['key'] for r in rows if r['b']})}
+        comparison_store.save_snapshot(account,saved)
+    except Exception: app.logger.warning('Could not update saved comparison')
+
+def invalidate_movie_cache(owner):
+    account=LOGIN.stable_account(owner)
+    if account:
+        try: comparison_store.invalidate_cache(account)
+        except Exception: app.logger.warning('Could not invalidate comparison cache')
 
 def local_preview(p, part, server, mode, audio_only, offset=0):
     """Pipe authenticated Plex bytes to FFmpeg; never put the Plex token in argv."""
@@ -790,28 +926,47 @@ def media_preview(plan,row,side,file_index):
     return response
 
 def movie_metadata(item):
-    added=getattr(item,'addedAt',None)
-    return {'added':int(added.timestamp()) if added is not None else None,'watched':bool(getattr(item,'viewCount',0))}
+    raw=getattr(item,'_data',None)
+    # Plex publishes Unix timestamps. Prefer those to a locally interpreted
+    # naive datetime, particularly around daylight-saving transitions.
+    if raw is not None and raw.get('addedAt') is not None:
+        added=int(raw.get('addedAt'))
+    else:
+        value=getattr(item,'addedAt',None)
+        added=int(value.timestamp()) if value is not None else None
+    watched=bool(int(raw.get('viewCount') or '0')) if raw is not None else bool(getattr(item,'viewCount',0))
+    return {'added':added,'watched':watched}
 
-def sync_movie_metadata(source,destination):
+def sync_movie_metadata(source,destination,attempts=3):
     wanted=movie_metadata(source)
-    before=movie_metadata(destination)
-    errors=[]
-    if wanted['added'] is None:
-        errors.append('Source date added unavailable')
-    elif wanted['added']!=before['added']:
-        try: destination.editAddedAt(wanted['added'],locked=True)
-        except Exception as e: errors.append('Date added edit failed ('+type(e).__name__+')')
-    if wanted['watched']!=before['watched']:
+    target_key=int(destination.ratingKey)
+    server=destination._server
+    actual=None; failures={}
+    # Only retry fields still unequal. Always verify with a new GET after the
+    # edits; a successful HTTP response alone is not evidence of persistence.
+    for attempt in range(attempts):
         try:
-            if wanted['watched']: destination.markWatched()
-            else: destination.markUnwatched()
-        except Exception as e: errors.append('Watched status edit failed ('+type(e).__name__+')')
-    # Fetch a new object rather than trust cached attributes after mutation.
-    destination=destination._server.fetchItem(int(destination.ratingKey))
-    actual=movie_metadata(destination)
-    for field in ('added','watched'):
-        if actual[field]!=wanted[field]: errors.append(field+' verification mismatch: expected '+str(wanted[field])+', got '+str(actual[field]))
+            destination=server.fetchItem(target_key)
+            before=movie_metadata(destination)
+            if wanted['added'] is not None and wanted['added']!=before['added']:
+                try: destination.editAddedAt(wanted['added'],locked=True)
+                except Exception as e: failures['added']=type(e).__name__
+            if wanted['watched']!=before['watched']:
+                try:
+                    if wanted['watched']: destination.markWatched()
+                    else: destination.markUnwatched()
+                except Exception as e: failures['watched']=type(e).__name__
+            actual=movie_metadata(server.fetchItem(target_key))
+            if actual==wanted and wanted['added'] is not None: return []
+        except Exception as e:
+            actual=None; failures['read']=type(e).__name__
+        if attempt+1<attempts: time.sleep(1)
+    if actual is None: return ['Could not verify destination metadata ('+failures.get('read','unknown error')+')']
+    errors=[]
+    if wanted['added'] is None: errors.append('Source date added unavailable')
+    for field,label in (('added','Date added'),('watched','Watched status')):
+        if actual[field]!=wanted[field]:
+            errors.append(label+' not preserved: expected '+str(wanted[field])+', Plex reports '+str(actual[field])+(' ('+failures[field]+')' if field in failures else ''))
     return errors
 
 def published_plex_path(job,server,section,path):
@@ -852,7 +1007,7 @@ def find_metadata_target(server,section,source_row,expected,job,inventory_cache)
         if 'items' not in inventory_cache: inventory_cache['items']=library_items(section)
         key=recognized_target_key(inventory_cache['items'],paths)
     if key is None: return None
-    target=connect(server).fetchItem(int(key))
+    target=section.fetchItem(int(key))
     if str(target.librarySectionID)!=str(section.key) or recognized_target_key([target],paths)!=key: return None
     return target
 
@@ -1031,7 +1186,8 @@ def sync_selected_metadata():
         COMPARISONS[key]=True
     try:
         sp,dp=connect(src),connect(dst)
-        section=dp.library.section(q['bl'])
+        section=dp.library.section(q['bl']); source_section=sp.library.section(q['al'])
+        invalidate_movie_cache(owner)
         if section.type!='movie': raise ValueError('Metadata sync currently supports movies only')
         results=[];updates=[]
         for i in dict.fromkeys(indices):
@@ -1041,12 +1197,12 @@ def sync_selected_metadata():
             try:
                 source=sp.fetchItem(int(a['key']))
                 target=dp.fetchItem(int(b['key']))
-                live_a=inventory(src,q['al'],sp.library.section(q['al']),items=[source])[0]
-                live_b=inventory(dst,q['bl'],section,items=[target])[0]
-                if not matches(a,live_a) or not matches(a,live_b) or str(target.librarySectionID)!=str(section.key): raise ValueError('Movie identity changed')
+                live_a=inventory(src,q['al'],source_section,items=[source],database_only=True)[0]
+                live_b=inventory(dst,q['bl'],section,items=[target],database_only=True)[0]
+                if not matches(a,live_a) or not matches(live_a,live_b) or str(source.librarySectionID)!=str(source_section.key) or str(target.librarySectionID)!=str(section.key): raise ValueError('Movie identity changed')
                 errors=sync_movie_metadata(source,target)
                 target=dp.fetchItem(int(b['key']))
-                live_b=inventory(dst,q['bl'],section,items=[target])[0]
+                live_b=inventory(dst,q['bl'],section,items=[target],database_only=True)[0]
                 fresh=compare([live_a],[live_b])[0]
                 fresh['source_candidates']=source_candidates(fresh)
                 mark_previous_transfers([fresh],q,JOBS.values())
@@ -1054,6 +1210,7 @@ def sync_selected_metadata():
                 results.append(a['title']+': '+('; '.join(errors) if errors else 'Date added and watched status verified'))
             except Exception as e:
                 results.append(a['title']+': metadata sync failed ('+type(e).__name__+')')
+        update_saved_comparison(owner,request.json['id'],rows)
         return jsonify(results=results,updates=updates)
     finally:
         with LOCK: COMPARISONS.pop(key,None)
@@ -1318,7 +1475,7 @@ def smb_preview(q,rows,src,dst,config):
 @app.post('/preview')
 def preview():
     q,rows,src,dst=plan_owned(request.json['id']); ops=[]; warnings=[]
-    if running_transfer(session.get('owner')): raise ValueError('Wait for the active transfer')
+    if running_transfer(session.get('owner')) or running_comparison(session.get('owner')): raise ValueError('Wait for the active operation')
     config=SMB_DESTINATIONS.get(smb_key(session.get('owner'),q))
     if request.json.get('transport')=='smb':
         if not config: raise ValueError('Connect destination SMB storage first')
@@ -1352,7 +1509,7 @@ def preview():
                 if not y.is_relative_to(Path(dst['root']).resolve()): raise ValueError('Destination path escapes root')
                 if y.exists(): action='skip' if y.is_file() and x.stat().st_size==y.stat().st_size and digest(x)==digest(y) else 'conflict'
                 else: action='copy'
-                ops.append({'src':str(x),'dst':str(y),'action':action,'row_index':i,'file_index':fi,'sidecar':x!=p})
+                ops.append({'src':str(x),'dst':str(y),'action':action,'row_index':i,'file_index':fi,'sidecar':x!=p,'rating_key':a['key'],'part_id':f['part_id'],'plex_path':f['plex_path'],'size':x.stat().st_size})
     key=secrets.token_hex(12); JOBS[key]={'plan_id':request.json['id'],'ops':ops,'warnings':warnings,'state':'preview','q':q,'indices':request.json['indices'],'rows':rows,'log':[]}; return jsonify(id=key,ops=ops,warnings=warnings)
 @app.post('/run')
 def run():
@@ -1362,7 +1519,7 @@ def run():
     if job.get('smb_source') and SMB_SOURCES.get(smb_source_key(session.get('owner'),job['q'])) is not job['smb_source']: raise ValueError('Source connection changed; preview again')
     connect(SERVERS[job['q']['a']]); connect(SERVERS[job['q']['b']])
     with LOCK:
-        if job['state']!='preview' or running_transfer(session.get('owner')): raise ValueError('Job already started or transfer active')
+        if job['state']!='preview' or running_transfer(session.get('owner')) or running_comparison(session.get('owner')): raise ValueError('Job already started or transfer active')
         job['state']='running'
         job['started']=time.time()
         job['outcomes']={}
@@ -1453,6 +1610,7 @@ def run():
             progress['scan']='requested; Plex may still be scanning'
         except Exception: failed=True; progress['scan']='request failed'; job['log'].append('Plex scan request failed')
         # Metadata belongs to the Plex library item, not the movie file.
+        invalidate_movie_cache(SERVERS[job['q']['a']]['owner'])
         metadata_tasks={}
         for n,op in enumerate(job['ops']):
             outcome=job['outcomes'].get(n,{})
@@ -1463,12 +1621,15 @@ def run():
             _,plan_rows=plan
             metadata_tasks={i:expected for i,expected in metadata_tasks.items() if plan_rows[i].get('a',{}).get('kind')=='movie'}
         else: metadata_tasks={}
+        job['metadata_pending']=set(metadata_tasks)
+        job['metadata_verified']=set()
+        job['metadata_errors']={}
         if metadata_tasks:
             progress.update(phase='preserving date added and watched status',metadata_total=len(metadata_tasks),metadata_done=0,metadata_failed=0)
             deadline=time.monotonic()+180
             try:
                 source_server=SERVERS[job['q']['a']];destination_server=SERVERS[job['q']['b']]
-                sp=connect(source_server);section=connect(destination_server).library.section(job['q']['bl'])
+                sp=connect(source_server);source_section=sp.library.section(job['q']['al']);section=connect(destination_server).library.section(job['q']['bl'])
                 job['recognized']={}
                 while metadata_tasks:
                     inventory_cache={}
@@ -1479,24 +1640,28 @@ def run():
                             if target is None: continue
                             job['recognized'][i]=str(target.ratingKey)
                             source=sp.fetchItem(int(a['key']))
-                            errors=sync_movie_metadata(source,target)
+                            if str(source.librarySectionID)!=str(source_section.key): raise ValueError('Source library changed')
+                            live_source=inventory(source_server,job['q']['al'],source_section,items=[source],database_only=True)[0]
+                            if not matches(a,live_source): raise ValueError('Source movie identity changed')
+                            errors=sync_movie_metadata(source,target,attempts=1)
                             if errors:
-                                failed=True;progress['metadata_failed']+=1
-                                job['log'].append('Metadata: '+a['title']+' — '+'; '.join(errors))
-                            else:
-                                progress['metadata_done']+=1
-                                job['log'].append('Metadata verified: '+a['title']+' — date added and watched status')
+                                job['metadata_errors'][i]='; '.join(errors)
+                                continue
+                            job['metadata_verified'].add(i)
+                            job['metadata_pending'].discard(i)
+                            job['metadata_errors'].pop(i,None)
+                            progress['metadata_done']+=1
+                            job['log'].append('Metadata verified: '+a['title']+' — date added and watched status')
+                            metadata_tasks.pop(i)
                         except Exception as e:
-                            failed=True;progress['metadata_failed']+=1
-                            job['log'].append('Metadata failed: '+a['title']+' ('+type(e).__name__+')')
-                        metadata_tasks.pop(i)
+                            job['metadata_errors'][i]=type(e).__name__
                     if not metadata_tasks or time.monotonic()>=deadline: break
                     time.sleep(15)
             except Exception:
                 job['log'].append('Unable to connect for metadata updates')
             for i in metadata_tasks:
                 failed=True;progress['metadata_failed']+=1
-                job['log'].append('Metadata pending: '+plan_rows[i]['a']['title']+' — use Sync date added & watched after Plex recognizes the movie')
+                job['log'].append('Metadata pending: '+plan_rows[i]['a']['title']+' — '+job['metadata_errors'].get(i,'waiting for Plex recognition')+'; will retry during reconciliation')
         progress['phase']='completed with issues' if failed else 'completed'
         job['finished']=time.time()
         job['state']='completed with issues' if failed else 'completed'
@@ -1509,16 +1674,29 @@ def job(key):
 
 @app.post('/transfer/reconcile')
 def reconcile_transfer():
+    owner=session['owner']
     j=JOBS[request.json['id']]
+    if request.json.get('plan') and request.json['plan']!=j.get('plan_id'):
+        raise ValueError('Transfer belongs to a different comparison')
+    plan_owned(j.get('plan_id'))
+    key=(owner,'reconcile')
+    with LOCK:
+        if running_transfer(owner) or running_comparison(owner): raise ValueError('Wait for active operations')
+        COMPARISONS[key]=True
+    try: return reconcile_transfer_request(j)
+    finally:
+        with LOCK: COMPARISONS.pop(key,None)
+
+def reconcile_transfer_request(j):
     plan=j.get('plan_id')
     if not plan: raise ValueError('This transfer predates incremental comparison support')
     q,rows,src,dst=plan_owned(plan)
     if j['state'] in ('preview','running'): raise ValueError('Transfer is not complete')
-    if running_transfer(session.get('owner')): raise ValueError('Another transfer is running')
     if q.get('exact') or any(rows[i]['a'].get('kind','movie')!='movie' for i in j['indices'] if rows[i]['a']):
         return jsonify(plan_id=plan,updates=[],pending=0,notice='Incremental refresh currently supports non-exact movie comparisons only.')
     section=connect(dst).library.section(q['bl'])
-    updates=[]; pending=0
+    updates=[]; pending=0; inventory_cache={}
+    sp=connect(src); source_section=sp.library.section(q['al'])
     for i in j['indices']:
         old=rows[i]; a=old['a']
         if not a: continue
@@ -1547,15 +1725,40 @@ def reconcile_transfer():
                     m=section.fetchItem(int(old['b']['key']))
                     found[str(m.ratingKey)]=m
                 except Exception: pass
+            expected={fi:(published_plex_path(j,dst,section,path),a['files'][fi]['size']) for fi,path in successes.items()}
+            path_key=recognized_target_key(found.values(),list(expected.values()))
+            if path_key is None:
+                if 'items' not in inventory_cache: inventory_cache['items']=library_items(section)
+                path_key=recognized_target_key(inventory_cache['items'],list(expected.values()))
+            if path_key:
+                target_item=section.fetchItem(int(path_key))
+                if str(target_item.librarySectionID)!=str(section.key) or recognized_target_key([target_item],list(expected.values()))!=path_key:
+                    path_key=None
+                else:
+                    # Recheck even previously verified metadata: a subsequent
+                    # Plex scan may have overwritten the date after the edit.
+                    source_item=sp.fetchItem(int(a['key']))
+                    if str(source_item.librarySectionID)!=str(source_section.key): raise ValueError('Source library changed')
+                    live_a=inventory(src,q['al'],source_section,items=[source_item],database_only=True)[0]
+                    if not matches(a,live_a): raise ValueError('Source movie identity changed')
+                    errors=sync_movie_metadata(source_item,target_item,attempts=1)
+                    old_pending=j.setdefault('metadata_pending',set())
+                    verified=j.setdefault('metadata_verified',set())
+                    failures=j.setdefault('metadata_errors',{})
+                    if errors:
+                        old_pending.add(i);verified.discard(i);failures[i]='; '.join(errors)
+                        if j['state']=='completed': j['state']='completed with issues';j['progress']['phase']='completed with issues'
+                    else:
+                        if i in old_pending: j['log'].append('Metadata verified on retry: '+a['title'])
+                        old_pending.discard(i);verified.add(i);failures.pop(i,None)
+                    target_item=section.fetchItem(int(path_key))
+                    found[path_key]=target_item
+                    invalidate_movie_cache(session['owner'])
             candidates=inventory(dst,q['bl'],section,items=list(found.values()),database_only=True)
             fresh=compare([a],candidates)[0]
             fresh['source_candidates']=source_candidates(fresh)
-            # Only verified physical paths can establish recognition; do not
-            # confuse same-name files elsewhere in the library.
-            expected={fi:(published_plex_path(j,dst,section,path),a['files'][fi]['size']) for fi,path in successes.items()}
-            path_key=recognized_target_key(found.values(),list(expected.values()))
             target=next((c for c in candidates if c['key']==path_key),None)
-            if target and (fresh['b'] is None or fresh.get('identity_unconfirmed')):
+            if target and (fresh['b'] is None or fresh.get('identity_unconfirmed') or fresh['b']['key']!=path_key):
                 status,_,details=media_evidence(a['files'],target['files'])
                 if status in ('Probable match','Identical') and any(a.get(k)!=target.get(k) for k in ('added','watched','collections','summary')): status='Metadata differs'
                 fresh=dict(a=a,b=target,status=status,file_differences=details,identity_unconfirmed=False)
@@ -1579,7 +1782,13 @@ def reconcile_transfer():
             updates.append({'index':i,'row':fresh,'retry':sorted(retry),'copied':sorted(successes)})
     # Count newly recognized records without counting duplicate matches twice.
     # Source count stays unchanged; destination count is a delta from the original snapshot.
-    return jsonify(plan_id=plan,updates=updates,pending=pending)
+    metadata_pending=len(j.get('metadata_pending',set()))
+    progress=j.get('progress',{})
+    progress.update(metadata_done=len(j.get('metadata_verified',set())),metadata_failed=len(j.get('metadata_pending',set())))
+    if not pending and not metadata_pending and progress.get('failed',0)==0 and progress.get('scan')!='request failed':
+        j['state']='completed';progress['phase']='completed'
+    update_saved_comparison(session['owner'],plan,rows)
+    return jsonify(plan_id=plan,updates=updates,pending=pending,metadata_pending=metadata_pending)
 
 @app.get('/transfer/history')
 def transfer_history():

@@ -94,3 +94,44 @@ After transfer PlexBridge requests a scan and checks verified published paths ag
 ### Full live transfer acceptance test (opt-in)
 
 Create separate movie libraries named **PlexBridge Test** on each server, in folders named **plexbridge-test** that do not overlap other Plex libraries. Use a small, legitimately owned or synthetic movie fixture (100 MiB maximum) with an accessible external SRT and a known date added and watched state. Destination test library and its SMB folder must initially be empty. Connect that dedicated SMB folder. Compare, select the fixture, open **Test destination**, expand **Full live transfer test**, and run it after confirming. It uses the real transfer job, checks the initial media/SRT copy, Plex recognition, date and watched metadata, a fresh comparison, SHA-256, and a repeat transfer that must skip every file. The test deliberately retains its fixture at the destination; clear the dedicated test folder yourself before another first-copy test. Production libraries are rejected by the preflight checks. Test execution requires a running PlexBridge instance with live server access. A test cannot pass if any required stage is missing, fails or times out. Unit tests do not replace this live test.
+
+### Background comparisons and metadata repair
+
+Normal **Compare libraries** now runs on the PlexBridge host in the background.
+You can leave the tab or reload it; an active comparison blocks idle expiration
+and sign-out until finished. The status shows actual work phases and record
+counts. The next comparison still reads both fresh Plex library inventories
+(including new/removed records and watched/date changes), then reuses previously
+retrieved movie details whose Plex listing and change marker have not changed.
+The detail cache expires after 15 minutes and is invalidated after transfers and
+metadata edits. **Refresh all Plex metadata (ignore temporary cache)** in Advanced
+comparison settings bypasses this cache. Neither mode opens movie files unless
+you explicitly select byte-for-byte verification.
+
+The latest completed comparison is saved per Plex account for 30 days in
+`~/.local/state/plexbridge/comparisons.sqlite3` (override the dedicated directory
+with `PLEXBRIDGE_STATE_DIR`). It contains library records, titles, paths and
+comparison results, not Plex tokens or SMB credentials. The directory and
+database are owner-only on Unix. If the session is gone or PlexBridge restarted,
+sign in to the same Plex account to recover a dated read-only snapshot. Click
+**Compare libraries** to refresh it and enable transfers; old storage connections
+and authorization are not restored. An active comparison itself cannot survive
+a PlexBridge process restart.
+
+To repair movies already copied, choose **Date added / watched status differs**,
+click **Select all results**, then **Copy date added & watched status only**.
+PlexBridge updates matched destination records without transferring movie or
+subtitle files. After copying, it verifies destination recognition against the
+published file paths, retries failed date/watched edits within a bounded window,
+and checks affected records again during reconciliation. It does not report a
+metadata edit as verified until a fresh Plex API response contains the original
+Unix timestamp and expected watched/unwatched state. If a Plex server rejects
+or ignores an edit, the log identifies the field that failed verification.
+Merged or ambiguous records are not automatically edited. PlexBridge does not
+modify the Plex SQLite database directly; actual server acceptance and the
+Plex Recently Added view still require a live test on the destination.
+
+Run the regression suite after installing requirements:
+`python -m unittest discover -v`. The background comparison, cache invalidation,
+account isolation and metadata retry tests use synthetic Plex records and local
+SQLite, not a live Plex server.

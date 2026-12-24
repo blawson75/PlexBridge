@@ -57,7 +57,7 @@ class LoginRegistry:
                 if key is None:
                     key = secrets.token_urlsafe(24)
                 self.resources[key] = (owner, resource)
-            result.append({"id": key, "name": resource.name})
+            result.append({"id": key, "name": resource.name, "machine": resource.clientIdentifier})
         return result
 
     @staticmethod
@@ -68,6 +68,11 @@ class LoginRegistry:
     def account_info(self, owner):
         with self.lock:
             return next(({'account': key, 'name': account.username} for key, (who, account) in self.accounts.items() if who == owner), None)
+
+    def stable_account(self, owner):
+        with self.lock:
+            return next((str(account.id) for who, account in self.accounts.values()
+                         if who == owner and getattr(account, 'id', None) is not None), None)
 
     def logout(self, owner):
         with self.lock:

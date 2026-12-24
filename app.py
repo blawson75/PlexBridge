@@ -1,5 +1,8 @@
-import os, json, hashlib, shutil, tempfile, threading, socket, secrets, time, stat
+import os, json, hashlib, shutil, tempfile, threading, socket, secrets, time, stat, sys
 from pathlib import Path, PurePosixPath
+from update_manager import GitUpdater, UpdateError, running_revision, use_managed_runtime
+APP_ROOT=Path(__file__).resolve().parent
+if __name__=='__main__': use_managed_runtime(APP_ROOT)
 from flask import Flask, request, render_template_string, jsonify, abort, session, Response
 import re
 import ntpath
@@ -25,6 +28,31 @@ SESSION_LOCK=threading.RLock()
 LAST_ACTIVE={}; SESSION_TIMEOUT={}; ACTIVE_REQUESTS={}; STREAMS={}
 DEFAULT_TIMEOUT=60
 LOCAL_PREVIEW_LIMIT=threading.BoundedSemaphore(2)
+UPDATE_BOOT=secrets.token_hex(12)
+UPDATE_REVISION=running_revision(APP_ROOT)
+UPDATE_STATE={'state':'idle','phase':''}
+UPDATE_BUSY=False
+UPDATE_ACTIVE_REQUESTS=0
+UPDATE_RESTART=None
+UPDATE_GIT_LOCK=threading.Lock()
+UPDATE_PASSIVE={'update_status','session_status','job','comparison_status','static'}
+UPDATE_ROUTES={'update_check','update_install','update_status'}
+
+def update_local_request():
+    # The updater controls executable code on the host; expose it only at the
+    # application's loopback address (including a local SSH-tunnel URL).
+    try:
+        host=urlsplit('//'+request.host).hostname
+        if not ipaddress.ip_address(request.remote_addr or '').is_loopback or host not in ('localhost','127.0.0.1','::1'):
+            return False
+        origin=request.headers.get('Origin')
+        return not origin or origin==request.host_url.rstrip('/')
+    except (ValueError,TypeError):
+        return False
+
+def update_operation_active():
+    return bool(UPDATE_ACTIVE_REQUESTS or COMPARISONS or any(j.get('state')=='running' for j in list(JOBS.values())) or any(STREAMS.values()))
+
 
 
 def digest(p):
@@ -389,11 +417,20 @@ def reap_sessions():
 
 @app.before_request
 def guard():
+    global UPDATE_ACTIVE_REQUESTS
     if request.method=='POST' and (not session.get('csrf') or request.headers.get('X-CSRF')!=session.get('csrf')): abort(403)
     owner=session.get('owner')
     endpoint=request.endpoint
     callbacks=[]
     with SESSION_LOCK:
+        if endpoint in UPDATE_ROUTES and not update_local_request():
+            return jsonify(error='Updates are available only at the local PlexBridge address or through a local SSH tunnel.'),403
+        if UPDATE_BUSY and endpoint not in UPDATE_PASSIVE:
+            return jsonify(error='PlexBridge is installing an update. Wait for it to restart.'),503
+        if endpoint not in UPDATE_PASSIVE and endpoint!='update_install':
+            from flask import g
+            UPDATE_ACTIVE_REQUESTS+=1
+            g.update_active=True
         if expired(owner): callbacks=clear_owner(owner)
         signed=LOGIN.owns_session(owner)
         if signed and endpoint not in ('session_status','logout','job','comparison_status','media_preview','static','home'):
@@ -403,12 +440,16 @@ def guard():
             from flask import g
             g.active_owner=owner
     close_streams(callbacks)
-    if endpoint not in ('home','discovery','login_start','login_poll','session_status','static') and not signed:
+    if endpoint not in ('home','discovery','login_start','login_poll','session_status','static') and endpoint not in UPDATE_ROUTES and not signed:
         return jsonify(error='Plex session expired or signed out'),401
 
 @app.teardown_request
 def finish_request(error):
+    global UPDATE_ACTIVE_REQUESTS
     from flask import g
+    if getattr(g,'update_active',False):
+        with SESSION_LOCK: UPDATE_ACTIVE_REQUESTS=max(0,UPDATE_ACTIVE_REQUESTS-1)
+        g.update_active=False
     owner=getattr(g,'active_owner',None)
     if owner:
         with SESSION_LOCK:
@@ -452,7 +493,63 @@ def errors(e):
     return jsonify(error='Request failed: '+type(e).__name__ if not isinstance(e,(ValueError,FileExistsError)) else str(e)),400
 @app.get('/')
 def home():
-    session.setdefault('owner',secrets.token_hex(24)); session.setdefault('csrf',secrets.token_hex(24)); return render_template_string(Path(__file__).with_name('index.html').read_text(encoding='utf-8'),csrf=session['csrf'])
+    session.setdefault('owner',secrets.token_hex(24)); session.setdefault('csrf',secrets.token_hex(24)); return render_template_string(Path(__file__).with_name('index.html').read_text(encoding='utf-8'),csrf=session['csrf'],revision=UPDATE_REVISION[:8] if UPDATE_REVISION else '')
+@app.get('/update/status')
+def update_status():
+    with SESSION_LOCK:
+        result=dict(UPDATE_STATE,boot=UPDATE_BOOT,revision=UPDATE_REVISION,supported=UPDATE_RESTART is not None)
+    response=jsonify(result)
+    response.headers['Cache-Control']='no-store'
+    return response
+
+@app.post('/update/check')
+def update_check():
+    if UPDATE_RESTART is None:
+        return jsonify(error='Start PlexBridge with python app.py to use automatic updates.'),409
+    try:
+        with UPDATE_GIT_LOCK:
+            result=GitUpdater(APP_ROOT).check()
+        if UPDATE_REVISION!=result['current']:
+            return jsonify(error='The checkout changed since PlexBridge started. Restart PlexBridge once, then check again.'),409
+        return jsonify(dict(result,boot=UPDATE_BOOT))
+    except UpdateError as exc: return jsonify(error=str(exc)),409
+
+@app.post('/update/install')
+def update_install():
+    global UPDATE_BUSY
+    if UPDATE_RESTART is None:
+        return jsonify(error='Start PlexBridge with python app.py to use automatic updates.'),409
+    candidate=request.get_json(silent=True)
+    if not isinstance(candidate,dict) or candidate.get('current')!=UPDATE_REVISION or not isinstance(candidate.get('latest'),str):
+        return jsonify(error='Check for updates again.'),400
+    with SESSION_LOCK:
+        if UPDATE_BUSY or update_operation_active():
+            return jsonify(error='Finish active comparisons, transfers, metadata updates and previews before installing.'),409
+        UPDATE_BUSY=True
+        UPDATE_STATE.update(state='running',phase='Preparing update…',target=candidate['latest'])
+        UPDATE_STATE.pop('error',None)
+    def progress(phase):
+        with SESSION_LOCK: UPDATE_STATE.update(phase=phase)
+    def worker():
+        global UPDATE_BUSY
+        try:
+            with UPDATE_GIT_LOCK:
+                interpreter=GitUpdater(APP_ROOT).install(candidate,progress)
+            with SESSION_LOCK: UPDATE_STATE.update(state='restarting',phase='Update installed. Restarting PlexBridge…')
+            UPDATE_RESTART(interpreter)
+        except Exception as exc:
+            app.logger.exception('PlexBridge update failed')
+            with SESSION_LOCK:
+                UPDATE_BUSY=False
+                UPDATE_STATE.update(state='failed',error=str(exc) if isinstance(exc,UpdateError) else 'Update failed. Review the PlexBridge host log.')
+    try: threading.Thread(target=worker,daemon=True).start()
+    except Exception:
+        with SESSION_LOCK:
+            UPDATE_BUSY=False
+            UPDATE_STATE.update(state='failed',error='Could not start update.')
+        return jsonify(error='Could not start update.'),500
+    return jsonify(ok=True,boot=UPDATE_BOOT,target=candidate['latest']),202
+
 @app.get('/discover')
 def discovery(): return jsonify(discover())
 @app.post('/login/start')
@@ -1812,7 +1909,30 @@ def collections():
             elif name not in candidates[0]['collections']: c.addItems([item]); report.append('Added '+a['title']+' to '+name)
     return jsonify(report)
 if __name__=='__main__':
+    from werkzeug.serving import make_server
     threading.Thread(target=reap_sessions,daemon=True).start()
-    app.run(host='127.0.0.1',port=8765,threaded=True)
+    # The standalone single-process server can restart itself without sudo,
+    # changing ports, or relying on an external service manager.
+    while True:
+        restart_to=[]
+        port=int(os.environ.get('PLEXBRIDGE_PORT','8765'))
+        server=make_server('127.0.0.1',port,app,threaded=True)
+        def request_restart(interpreter):
+            restart_to.append(interpreter)
+            server.shutdown()
+        UPDATE_RESTART=request_restart
+        print(f'PlexBridge running at http://127.0.0.1:{port}',flush=True)
+        try: server.serve_forever()
+        finally:
+            UPDATE_RESTART=None
+            server.server_close()
+        if not restart_to: break
+        try:
+            os.execv(restart_to[0],[restart_to[0],str(APP_ROOT/'app.py'),*sys.argv[1:]])
+        except OSError:
+            app.logger.exception('Update installed but automatic restart failed')
+            with SESSION_LOCK:
+                UPDATE_BUSY=False
+                UPDATE_STATE.update(state='failed',error='Update installed, but automatic restart failed. Restart PlexBridge manually.')
 
 

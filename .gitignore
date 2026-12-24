@@ -46,3 +46,6 @@ build/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Isolated runtimes created by the in-app updater
+.plexbridge-runtime/

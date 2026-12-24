@@ -135,3 +135,39 @@ Run the regression suite after installing requirements:
 `python -m unittest discover -v`. The background comparison, cache invalidation,
 account isolation and metadata retry tests use synthetic Plex records and local
 SQLite, not a live Plex server.
+
+### Check for updates
+
+When PlexBridge is running from a Git clone of
+`https://github.com/blawson75/PlexBridge.git` using `python app.py`, open the
+local application (or its local SSH-tunnel URL) and click **Check for update**
+near the top. The header shows the running Git revision. The button checks the
+currently checked-out branch, not an unrelated release branch. If a newer
+revision is available, confirm installation. PlexBridge downloads the revision,
+tests it in a temporary worktree, and uses a fast-forward-only Git merge.
+The browser waits until the new process reports the expected revision and
+then refreshes automatically. Sign back in to Plex after restarting.
+
+Updates are available only at the loopback address and are blocked while
+comparisons, file transfers, metadata operations, or playback previews are
+active. Local edits, untracked files, a diverged branch, an unrelated Git
+origin, or a failed startup test prevent installation. An installation that
+changes Python requirements creates and verifies a separate virtual environment
+under the ignored `.plexbridge-runtime/` directory, leaving the previous
+environment unchanged. Keep this directory if it contains the active runtime.
+No sudo or system package changes are made. For ZIP installations or an
+externally managed Flask/WSGI launch, update/restart manually instead. The first
+installation of this feature itself requires a normal Git pull and restart.
+
+The standalone server remains loopback-only, with default port 8765; optionally
+set `PLEXBRIDGE_PORT` to a different local port before launching.
+
+### Sort your comparison results
+
+Click the **Movie** heading to sort alphabetically. In either server column,
+click **Added date** to sort newest to oldest; click it again for oldest first.
+Click **Size** to sort by total reported media size. Unknown or missing added
+dates appear last in either direction. Use **Then by** above the table to sort
+ties by movie name or either server's added date independently. Sorting is
+applied to all filtered results before pagination and does not change which
+movies or versions are selected.

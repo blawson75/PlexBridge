@@ -131,11 +131,31 @@ class Workflow(unittest.TestCase):
             self.assertFalse(pb.running_comparison(owner))
             self.assertEqual(store.load_snapshot('42')['result']['id'],None)
             self.assertIsNone(store.load_snapshot('43'))
+            # A completed status must not return an executable plan ID once
+            # the corresponding plan is gone. Fall back to the saved snapshot.
+            plan=status['result']['id']
+            pb.PLANS.pop(plan)
+            self.assertEqual(c.get('/compare/status/'+token).status_code,404)
+            recovered=c.get('/compare/recover').json
+            self.assertFalse(recovered['live']);self.assertIsNone(recovered['result']['id'])
             # After a session reset the same authenticated account can recover
             # the read-only snapshot, not the old executable plan.
             pb.COMPARE_JOBS.pop(owner)
             recovered=c.get('/compare/recover').json
             self.assertFalse(recovered['live']);self.assertIsNone(recovered['result']['id'])
             self.assertFalse(other_client.get('/compare/recover').json.get('result'))
+            # Fresh registrations after a restart can safely rebuild a plan
+            # using the ordinary Plex inventory and existing metadata cache.
+            before_calls=(len(sa.calls),len(sb.calls))
+            restart=c.post('/compare/start',json=q,headers={'X-CSRF':'test'})
+            self.assertEqual(restart.status_code,200)
+            for _ in range(200):
+                fresh=c.get('/compare/status/'+restart.json['token']).json
+                if fresh['state']!='running':break
+                time.sleep(.025)
+            self.assertEqual(fresh['state'],'completed',fresh)
+            self.assertNotEqual(fresh['result']['id'],plan)
+            self.assertIn(fresh['result']['id'],pb.PLANS)
+            self.assertEqual((len(sa.calls),len(sb.calls)),before_calls)
 
 if __name__=='__main__': unittest.main()

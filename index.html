@@ -202,6 +202,10 @@ details[open]>summary{margin-bottom:10px}
 .selection-count{font-size:14px;font-weight:650;color:#f3f4f6}
 .selection-controls button,.action-buttons button,.review-actions button,.monitor-actions button{margin:0}
 .results-toolbar{font-size:13px;color:var(--muted);margin:12px 0}
+#savedComparisonNotice[hidden]{display:none!important}
+#savedComparisonNotice{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;background:#302a1c;border:1px solid #9d6900;color:#f6e7be;border-radius:8px;padding:12px;margin:12px 0}
+#savedComparisonMessage{flex:1;min-width:180px;margin:0}
+#refreshSavedComparison{margin:0}
 .results-scroll{--table-font-size:13px;max-height:none;overflow:visible;border-radius:8px;font-size:var(--table-font-size);line-height:1.35}
 .results-scroll td,.results-scroll th{padding:7px 8px;overflow-wrap:anywhere}
 .results-scroll small{font-size:.88em}
@@ -252,7 +256,7 @@ details[open]>summary{margin-bottom:10px}
  <div class="server-panel"><h3>Copy to</h3><p class="muted">Where you want the copies</p><label for="b">Plex server</label><select id="b" onchange="chooseServer('b')"><option value="">Select server</option></select><label for="bl">Library</label><select id="bl" onchange="libraryChanged()"><option value="">Select library</option></select></div>
 </div>
 <div class="compare-actions"><details><summary>Advanced comparison settings</summary><label><input type="checkbox" id="exact"> Verify files byte for byte</label><label><input type="checkbox" id="fullCompare"> Refresh all Plex metadata (ignore temporary cache)</label><p class="muted">Slower but confirms identical files. Requires access to both storage folders; required for photos.</p></details><div class="compare-action-buttons"><button class="primary-action" id="compareButton" disabled onclick="compare()">Compare libraries</button></div></div></section><section id="resultsSection" hidden><h2>3. Choose what to transfer</h2><button id="liveDiagnosticButton" type="button" hidden onclick="openLiveDiagnostic()">Test destination</button>
-<p id="databaseComparisonNotice" class="muted" hidden>Comparison uses Plex library records. Selected files are checked before copying; a missing Plex record does not prove the file is absent.</p><div id="resultFilters" class="compare-filters" hidden><label>Show<select id="filter" onchange="resetPage()"><option value="Missing from Destination" selected>Missing from destination Plex</option><option value="Date or watched differs">Date added / watched status differs</option><option value="Metadata differs">Different movie information</option><option value="All">All compared items</option><option value="Differences">All differences</option><option value="Source only">Source only</option><option value="Destination only">Destination only</option><optgroup label="File and subtitle details"><option>Different files</option><option>Needs verification</option><option value="Awaiting Plex library scan">Files present; Plex recognition pending</option><option value="Destination file present">Files present; not yet verified</option><option>Multiple versions or files</option><option>Potential missing versions</option><option>Subtitle differences</option><option>Missing external subtitles</option><option>External subtitles reported</option><option>Subtitle information unavailable</option><option>Identical</option><option>Probable match</option><option>Ambiguous</option><option>Unavailable file</option></optgroup></select></label><label>Search<input id="search" placeholder="Title or filename" oninput="resetPage()"></label></div><div id="selectionBar" class="selection-bar" hidden><div><div id="selectionCount" class="selection-count" aria-live="polite">No items selected</div><div class="selection-controls"><button type="button" id="selectAllButton" onclick="selectAllFiltered()" title="Select every matching item, including other pages">Select all results</button><button type="button" id="clearSelectionButton" onclick="chosen.clear();filePicks.clear();draw()" title="Clear every selection, including other pages">Clear selection</button></div></div><div class="action-buttons"><button type="button" id="metadataSyncButton" onclick="syncSelectedMetadata()" hidden title="Copy date added and watched status without copying media files">Copy date added &amp; watched status only</button><button class="primary-action" id="transferPreviewButton" hidden onclick="preview()">Review files to copy</button></div></div><div class="results-toolbar"><span id="counts" role="status" aria-live="polite"></span><p id="savedComparisonNotice" hidden class="muted"></p><label id="fontSizeControl" hidden>Table font size <select id="tableFontSize" onchange="setTableFontSize(this.value)"><option value="11">11 px</option><option value="12">12 px</option><option value="13" selected>13 px</option><option value="14">14 px</option><option value="15">15 px</option><option value="16">16 px</option><option value="18">18 px</option></select></label><label id="pageSizeControl" hidden>Rows per page <select id="pageSize" onchange="resetPage()"><option selected>10</option><option>20</option><option>50</option><option>100</option><option value="all">All</option></select></label></div>
+<p id="databaseComparisonNotice" class="muted" hidden>Comparison uses Plex library records. Selected files are checked before copying; a missing Plex record does not prove the file is absent.</p><div id="savedComparisonNotice" hidden><p id="savedComparisonMessage" role="status" aria-live="polite"></p><button id="refreshSavedComparison" type="button" class="primary-action" onclick="compare({scroll:false})">Refresh comparison</button></div><div id="resultFilters" class="compare-filters" hidden><label>Show<select id="filter" onchange="resetPage()"><option value="Missing from Destination" selected>Missing from destination Plex</option><option value="Date or watched differs">Date added / watched status differs</option><option value="Metadata differs">Different movie information</option><option value="All">All compared items</option><option value="Differences">All differences</option><option value="Source only">Source only</option><option value="Destination only">Destination only</option><optgroup label="File and subtitle details"><option>Different files</option><option>Needs verification</option><option value="Awaiting Plex library scan">Files present; Plex recognition pending</option><option value="Destination file present">Files present; not yet verified</option><option>Multiple versions or files</option><option>Potential missing versions</option><option>Subtitle differences</option><option>Missing external subtitles</option><option>External subtitles reported</option><option>Subtitle information unavailable</option><option>Identical</option><option>Probable match</option><option>Ambiguous</option><option>Unavailable file</option></optgroup></select></label><label>Search<input id="search" placeholder="Title or filename" oninput="resetPage()"></label></div><div id="selectionBar" class="selection-bar" hidden><div><div id="selectionCount" class="selection-count" aria-live="polite">No items selected</div><div class="selection-controls"><button type="button" id="selectAllButton" onclick="selectAllFiltered()" title="Select every matching item, including other pages">Select all results</button><button type="button" id="clearSelectionButton" onclick="chosen.clear();filePicks.clear();draw()" title="Clear every selection, including other pages">Clear selection</button></div></div><div class="action-buttons"><button type="button" id="metadataSyncButton" onclick="syncSelectedMetadata()" hidden title="Copy date added and watched status without copying media files">Copy date added &amp; watched status only</button><button class="primary-action" id="transferPreviewButton" hidden onclick="preview()">Review files to copy</button></div></div><div class="results-toolbar"><span id="counts" role="status" aria-live="polite"></span><label id="fontSizeControl" hidden>Table font size <select id="tableFontSize" onchange="setTableFontSize(this.value)"><option value="11">11 px</option><option value="12">12 px</option><option value="13" selected>13 px</option><option value="14">14 px</option><option value="15">15 px</option><option value="16">16 px</option><option value="18">18 px</option></select></label><label id="pageSizeControl" hidden>Rows per page <select id="pageSize" onchange="resetPage()"><option selected>10</option><option>20</option><option>50</option><option>100</option><option value="all">All</option></select></label></div>
 <div class="results-scroll" id="resultsScroll" hidden tabindex="0" aria-label="Media comparison results"><table><thead><tr><th scope="col"><button onclick="sortBy('selected')" aria-label="Sort by selection">Selected <span id="sort_selected"></span></button></th><th scope="col"><button onclick="sortBy('title')"><span id="titleHeading">Movie</span> <span id="sort_title"></span></button></th><th scope="col"><span id="sourceHeading">Source</span><div class="column-sort-options"><button type="button" onclick="sortBy('a')" aria-label="Sort by source file size" aria-pressed="false">Size <span id="sort_a"></span></button><button type="button" id="sortAddedA" onclick="sortBy('addedA')" aria-label="Sort by source date added" aria-pressed="false">Added date <span id="sort_addedA"></span></button></div></th><th scope="col"><span id="destinationHeading">Destination</span><div class="column-sort-options"><button type="button" onclick="sortBy('b')" aria-label="Sort by destination file size" aria-pressed="false">Size <span id="sort_b"></span></button><button type="button" id="sortAddedB" onclick="sortBy('addedB')" aria-label="Sort by destination date added" aria-pressed="false">Added date <span id="sort_addedB"></span></button></div></th><th scope="col"><button onclick="sortBy('status')">Status <span id="sort_status"></span></button></th></tr></thead><tbody id="rows"></tbody></table></div>
 <nav id="pagination" hidden class="pagination" aria-label="Comparison pages"></nav><details id="advancedActions" class="advanced-actions" hidden><summary>More options</summary><button type="button" id="collectionButton" hidden onclick="syncCollections()">Copy collection memberships</button><button type="button" id="optionalSourceButton" hidden onclick="connectOptionalSource()">Connect original storage for extra subtitles</button></details></section><dialog id="liveDiagnostic" aria-labelledby="liveDiagnosticTitle">
 <div class="media-modal-heading"><h2 id="liveDiagnosticTitle">Live destination test</h2><button type="button" id="liveDiagnosticClose" aria-label="Close" onclick="this.closest('dialog').close()">×</button></div>
@@ -493,6 +497,7 @@ function maybeFirstComparison(){
 }
 function libraryChanged(){invalidate();updateSwapState();maybeFirstComparison();}
 function invalidate(){
+ savedComparisonError='';
  inlineTransferId=null;$('inlineTransferProgress').hidden=true;
  clearTimeout(reconcileTimer);reconciliation.clear();
  stopComparisonStatus();
@@ -829,12 +834,32 @@ $('smbTestLogin').addEventListener('click',testSmbSignIn);
 $('smbForm').addEventListener('submit',e=>{e.preventDefault();smbSubmit();});
 $('smbSkipSource').addEventListener('click',()=>{if(!smbWorking&&smbSide==='a'&&confirm('Continue using Plex-exposed subtitles? Other external files may not be accessible.')){smbSubtitleSkips.add(smbSelectionKey());closeSmbWizard();preview();}});
 const filePicks=new Map();
-let comparisonStatus=null, comparisonTimer=null, comparisonBusy=false, transferBusy=false, swapBusy=false, remoteTransferBusy=false, previewBusy=false, previewSignature=null;
+let savedComparisonError='', comparisonStatus=null, comparisonTimer=null, comparisonBusy=false, transferBusy=false, swapBusy=false, remoteTransferBusy=false, previewBusy=false, previewSignature=null;
 function readyToCompare(){return !!(accountId&&servers.a&&servers.b&&$('al').value&&$('bl').value&&resources.length>=2);}
 function selectionSignature(){
  return JSON.stringify([data?.id,[...chosen].sort((a,b)=>a-b).map(i=>[i,[...(filePicks.get(i)||new Set((data?.rows[i]?.a?.files||[]).map((_,n)=>n)))].sort((a,b)=>a-b)])]);
 }
+function savedComparisonVisible(){return !!(data&&data.id==null&&data.saved_at!=null);}
+function updateSavedComparisonNotice(){
+ const visible=savedComparisonVisible(),notice=$('savedComparisonNotice'),button=$('refreshSavedComparison');
+ notice.hidden=!visible;
+ if(!visible)return;
+ const needsFolders=$('exact').checked&&!storageReady();
+ const busy=updateBusy||comparisonBusy||transferBusy||swapBusy||remoteTransferBusy||refreshingLibraries||previewBusy;
+ const message=$('savedComparisonMessage');
+ let text='Saved comparison from '+new Date(data.saved_at*1000).toLocaleString()+'. ';
+ if(comparisonBusy)text+='Refreshing the comparison. Selection will be enabled automatically when finished.'+(comparisonStatus?' '+comparisonStatus:'');
+ else if(savedComparisonError)text+='Refresh failed: '+savedComparisonError+'. Select Refresh comparison to retry.';
+ else if(needsFolders)text+='Reconnect both storage folders to refresh this exact comparison and enable selection.';
+ else if(busy)text+='Wait for the active operation to finish, then refresh to enable selection.';
+ else text+='Refresh the comparison to enable selection.';
+ // Avoid repeatedly announcing an unchanged message on session-status polls.
+ if(message.textContent!==text)message.textContent=text;
+ button.textContent=needsFolders?'Reconnect folders & refresh':'Refresh comparison';
+ button.disabled=busy||!readyToCompare();
+}
 function updateSelectionActions(){
+ updateSavedComparisonNotice();
  const busy=updateBusy||comparisonBusy||transferBusy||swapBusy||remoteTransferBusy||refreshingLibraries||previewBusy||!data?.id;
  const matched=[...chosen].filter(i=>data?.rows[i]?.a?.kind==='movie'&&data.rows[i].b&&!data.rows[i].identity_unconfirmed).length;
  const filtered=filteredRows();
@@ -876,6 +901,7 @@ function paintComparisonStatus(){
  $('resultsSection').hidden=false;const el=$('counts');el.replaceChildren();
  const spinner=document.createElement('span');spinner.className='discovery-spinner';spinner.setAttribute('aria-hidden','true');spinner.style.verticalAlign='middle';spinner.style.marginRight='8px';
  el.append(spinner,document.createTextNode(comparisonStatus||'Comparing libraries…'));
+ updateSavedComparisonNotice();
 }
 function stopComparisonStatus(){
  if(comparisonTimer!==null)clearInterval(comparisonTimer);
@@ -898,14 +924,16 @@ async function waitForComparison(token){
  }
 }
 async function recoverComparison(){
+ const owner=accountId;
  const saved=await api('/compare/recover');
+ if(accountId!==owner)return;
  if(!saved.machines||(!saved.live&&!saved.result))return;
  const matches=saved.machines.map(m=>resources.find(r=>r.machine===m));
  if(matches.some(m=>!m))return;
  const names=saved.live?[saved.q.al,saved.q.bl]:saved.libraries;
  const live=saved.live&&saved.registrations?.every(Boolean);
  const regs=live?saved.registrations:await Promise.all(matches.map(r=>api('/login/register',{resource:r.id})));
- if(!regs.every((r,i)=>r.libraries.includes(names[i])))return;
+ if(accountId!==owner||!regs.every((r,i)=>r.libraries.includes(names[i])))return;
  firstComparisonStarted=true;
  const type=regs[0].library_types[names[0]]||'movie';
  $('mediaType').value=type;
@@ -922,29 +950,39 @@ async function recoverComparison(){
   finally{comparisonBusy=false;stopComparisonStatus();updateSwapState();}
  }else if(saved.result){
   data={...saved.result,id:null,saved_at:saved.saved_at};
-  chosen.clear();draw();
+  savedComparisonError='';chosen.clear();filePicks.clear();draw();
+  // A restart loses the live plan and storage credentials. Automatically
+  // rebuild ordinary Plex comparisons; exact/photo scans require explicit
+  // folder reconnection and must not start an expensive checksum pass.
+  if(!$('exact').checked)await compare({scroll:false,automatic:true});
  }
 }
 function compare(options={}){
- if(comparisonBusy||refreshingLibraries||transferBusy||remoteTransferBusy||previewBusy||!readyToCompare())return;
- comparisonBusy=true;$('compareButton').disabled=true;updateSwapState();
+ if(updateBusy||comparisonBusy||refreshingLibraries||transferBusy||remoteTransferBusy||previewBusy||!readyToCompare())return;
+ const snapshot=savedComparisonVisible()?data:null;
+ savedComparisonError='';comparisonBusy=true;$('compareButton').disabled=true;updateSwapState();
  return task(async()=>{
   try{
    if(!servers.a||!servers.b||!$('al').value||!$('bl').value)throw Error('Select two servers and libraries');
    if($('exact').checked&&!storageReady()){await requestStorage();return;}
    const ids=[servers.a.id,servers.b.id],al=$('al').value,bl=$('bl').value,exact=$('exact').checked;
    firstComparisonStarted=true;clearTimeout(firstComparisonTimer);
-   invalidate();startComparisonStatus(exact);report('Comparing…');
+   // Retain the dated, read-only rows during the refresh and on failure.
+   if(!snapshot)invalidate();
+   startComparisonStatus(exact);report('Comparing…');
    try{
-    const started=await api('/compare/start',{a:ids[0],b:ids[1],al,bl,exact,full:$('fullCompare').checked});
+    const started=await api('/compare/start',{a:ids[0],b:ids[1],al,bl,exact,full:!options.automatic&&$('fullCompare').checked});
     const result=await waitForComparison(started.token);
     if(!comparisonStatus||servers.a?.id!==ids[0]||servers.b?.id!==ids[1]||$('al').value!==al||$('bl').value!==bl)return;
-    data=result;chosen.clear();if(options.saved)restoreMountedSelection(options.saved);stopComparisonStatus();
+    if(!result?.id)throw Error('PlexBridge did not return a live comparison. Please retry.');
+    savedComparisonError='';data=result;chosen.clear();filePicks.clear();if(options.saved)restoreMountedSelection(options.saved);stopComparisonStatus();
     if($('filter').value==='Storage not checked'||$('filter').value==='Destination file conflict')$('filter').value='Missing from Destination';
     draw();report('');if(options.scroll!==false)$('resultsSection').scrollIntoView({block:'start',behavior:'smooth'});
     return result;
    }catch(e){
-    if(comparisonStatus){stopComparisonStatus();$('counts').textContent='Comparison failed: '+e.message;}
+    if(snapshot&&data===snapshot){
+     savedComparisonError=e.message;stopComparisonStatus();draw();
+    }else if(comparisonStatus){stopComparisonStatus();$('counts').textContent='Comparison failed: '+e.message;}
     throw e;
    }
   }finally{
@@ -1160,8 +1198,6 @@ function draw(){
  $('metadataSyncButton').hidden=!(data?.rows?.length&&$('mediaType').value==='movie');
  $('optionalSourceButton').hidden=!(data?.rows?.length&&$('mediaType').value==='movie');
  const hasRows=Array.isArray(data?.rows)&&data.rows.length>0;
- $('savedComparisonNotice').hidden=!data?.saved_at;
- $('savedComparisonNotice').textContent=data?.saved_at?'Saved comparison from '+new Date(data.saved_at*1000).toLocaleString()+'. Select Compare libraries to refresh and enable transfers.':'';
  $('liveDiagnosticButton').hidden=!hasRows||$('mediaType').value!=='movie';
  $('databaseComparisonNotice').hidden=!hasRows||$('mediaType').value!=='movie';
  $('resultsSection').hidden=!(data||comparisonStatus);for(const id of ['resultFilters','selectionBar','pageSizeControl','fontSizeControl','resultsScroll','pagination','transferPreviewButton'])$(id).hidden=!hasRows;$('advancedActions').hidden=!hasRows||$('mediaType').value!=='movie';updateSelectionActions();
@@ -1199,13 +1235,14 @@ function draw(){
   const picked=filePicks.get(i);
   c.indeterminate=chosen.has(i)&&!!picked&&picked.size<(r.a?.files.length||0);
   c.disabled=!data?.id||!r.a||!r.a.files.length||(!defaultFiles(r).length&&!chosen.has(i));
+  if(savedComparisonVisible())c.title='Refresh the saved comparison to enable selection.';
   if(r.a?.files.length>1){
    const versions=document.createElement('details');versions.style.marginTop='5px';
    const summary=document.createElement('summary');summary.textContent='Files ('+(chosen.has(i)?(picked?.size??r.a.files.length):0)+'/'+r.a.files.length+')';versions.append(summary);
    versions.open=!!picked;
    for(const [fileIndex,f] of r.a.files.entries()){
     const label=document.createElement('label');label.style.display='block';label.style.fontSize='.88em';label.style.overflowWrap='anywhere';
-    const pick=document.createElement('input');pick.type='checkbox';pick.checked=chosen.has(i)&&(!picked||picked.has(fileIndex));pick.setAttribute('aria-label','Transfer '+f.filename);pick.title='Select this file for transfer';pick.disabled=!data?.id;
+    const pick=document.createElement('input');pick.type='checkbox';pick.checked=chosen.has(i)&&(!picked||picked.has(fileIndex));pick.setAttribute('aria-label','Transfer '+f.filename);pick.title='Select this file for transfer';pick.disabled=!data?.id;if(savedComparisonVisible())pick.title='Refresh the saved comparison to enable selection.';
     pick.onchange=()=>{const set=new Set(filePicks.get(i)|| (chosen.has(i)?r.a.files.map((_,n)=>n):[]));if(pick.checked)set.add(fileIndex);else set.delete(fileIndex);filePicks.set(i,set);if(set.size)chosen.add(i);else chosen.delete(i);draw();};
     label.append(pick,document.createTextNode(' '+(f.resolution?f.resolution+' — ':'')+(f.filename||'File '+(fileIndex+1))+(r.unchecked_candidates?.includes(fileIndex)?' · Not checked':r.conflict_candidates?.includes(fileIndex)?' · Conflict':sourceCandidates(r).includes(fileIndex)?' · Missing / review':' · Present / probable match')));versions.append(label);
    }

@@ -749,15 +749,21 @@ def comparison_status(token):
         state=COMPARE_JOBS.get(owner)
         if not state or state['token']!=token: return jsonify(error='Comparison is no longer available'),404
         payload=dict(state,progress=dict(state['progress']))
-        if state['state']=='completed' and state['result']['id'] in PLANS:
-            payload['result']=dict(state['result'],rows=PLANS[state['result']['id']][1])
+        if state['state']=='completed':
+            plan=state['result']['id']
+            if plan not in PLANS:
+                return jsonify(error='Comparison is no longer available; refresh the libraries to continue'),404
+            payload['result']=dict(state['result'],rows=PLANS[plan][1])
     return jsonify(payload)
 
 @app.get('/compare/recover')
 def recover_comparison():
     owner=session['owner']; account=LOGIN.stable_account(owner)
-    with LOCK: state=COMPARE_JOBS.get(owner)
-    if state and state['state'] in ('running','completed'):
+    with LOCK:
+        state=COMPARE_JOBS.get(owner)
+        live=state and (state['state']=='running' or
+                        state['state']=='completed' and state.get('result',{}).get('id') in PLANS)
+    if live:
         q=state['q']
         if all(SERVERS.get(q[k],{}).get('owner')==owner for k in ('a','b')):
             machines=[SERVERS[q[k]]['connection'].machineIdentifier for k in ('a','b')]

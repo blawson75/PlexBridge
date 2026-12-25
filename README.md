@@ -113,10 +113,16 @@ The latest completed comparison is saved per Plex account for 30 days in
 with `PLEXBRIDGE_STATE_DIR`). It contains library records, titles, paths and
 comparison results, not Plex tokens or SMB credentials. The directory and
 database are owner-only on Unix. If the session is gone or PlexBridge restarted,
-sign in to the same Plex account to recover a dated read-only snapshot. Click
-**Compare libraries** to refresh it and enable transfers; old storage connections
-and authorization are not restored. An active comparison itself cannot survive
-a PlexBridge process restart.
+sign in to the same Plex account to recover a dated read-only snapshot.
+Ordinary Plex-library comparisons refresh automatically after sign-in, using
+the existing metadata cache rather than reading the media files. Selection and
+transfers become available when the new live comparison finishes. The results
+section shows the refresh status; if it fails, use **Refresh comparison** there
+to retry. Exact comparisons (including photos) require reconnecting storage
+folders and explicitly refreshing, so PlexBridge does not silently start a
+whole-library checksum pass. Old storage connections and authorization are not
+restored. An active comparison itself cannot survive a PlexBridge process
+restart.
 
 To repair movies already copied, choose **Date added / watched status differs**,
 click **Select all results**, then **Copy date added & watched status only**.

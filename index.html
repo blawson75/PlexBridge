@@ -230,6 +230,20 @@ details[open]>summary{margin-bottom:10px}
 #smbDialog .wizard-actions{margin-top:16px}
 @media(max-width:800px){body{padding:12px}section{padding:15px}.results-scroll{max-height:none;overflow-x:auto;overflow-y:visible}.results-scroll table{min-width:720px}.results-scroll th{position:static}.account-settings details{margin-left:0}}
 @media(max-width:620px){ #resultFilters{grid-template-columns:1fr}.selection-bar{align-items:stretch}.selection-controls,.action-buttons{width:100%}.action-buttons button{flex:1}.compare-actions details{width:100%}.compare-action-buttons{width:100%}.review-actions button{flex:1}.app-header h1{font-size:25px}section{padding:12px}}
+.movie-title-link,.row-metadata-sync{display:inline;padding:0;margin:0;border:0;background:transparent;color:#f5bd50;text-align:left;text-decoration:underline;text-underline-offset:3px;font:inherit;white-space:normal;overflow-wrap:anywhere}
+.row-metadata-sync{display:block;margin-top:5px;font-size:.9em}
+#rowMetadataStatus:not(:empty){margin:8px 0;padding:9px 12px;background:#171b21;border-radius:6px;overflow-wrap:anywhere}
+#movieInfoDialog{box-sizing:border-box;background:#242a32;color:#eee;border:1px solid #626c79;border-radius:12px;padding:20px;width:min(580px,94vw);max-height:90vh;overflow:auto}
+.movie-info-body{display:grid;grid-template-columns:minmax(0,128px) minmax(0,1fr);gap:16px;align-items:start}
+#movieInfoPoster{width:100%;height:auto;max-height:225px;object-fit:contain;border-radius:6px}
+#movieInfoPoster[hidden]{display:none}
+.movie-info-body.no-poster{grid-template-columns:1fr}
+#movieInfoDetails{margin:0;overflow-wrap:anywhere}
+#movieInfoDetails dt{color:#bbc4cf;font-size:.9em;margin-top:8px}
+#movieInfoDetails dd{margin:2px 0 0}
+#movieInfoCast{padding-left:20px;line-height:1.5}
+#movieInfoDialog a{color:#f5bd50}
+@media(max-width:430px){.movie-info-body{grid-template-columns:96px minmax(0,1fr);gap:12px}}
 </style></head><body><header class="app-header"><div><h1>PlexBridge <small>0.2.0-dev{% if revision %} · {{revision}}{% endif %}</small></h1><p>Copy your media between Plex servers without deleting the originals.</p></div><div class="header-actions"><button type="button" id="checkUpdate" onclick="checkForUpdate()">Check for update</button><button type="button" id="transferMonitorButton" hidden onclick="showTransferMonitor()">Transfer history</button><span id="updateMessage" class="update-message" role="status" aria-live="polite"></span></div></header><div id="operationStatus" role="status" aria-live="polite"></div><section><h2>1. Sign in to Plex</h2><div class="account-row"><p class="muted">Use the Plex account that owns both servers.</p>
 <button id="signIn" onclick="signIn()">Sign in with Plex</button>
 <span id="loginStatus" role="status" aria-live="polite"></span></div><div id="sessionControls" class="account-settings" hidden><button id="signOut" onclick="signOut()">Sign out</button><details><summary>Session settings</summary><label>Sign out after inactivity (minutes) <input id="idleMinutes" type="number" min="1" max="1440" value="60" style="width:85px"></label><button onclick="saveSessionSettings()">Save</button></details></div>
@@ -256,7 +270,7 @@ details[open]>summary{margin-bottom:10px}
  <div class="server-panel"><h3>Copy to</h3><p class="muted">Where you want the copies</p><label for="b">Plex server</label><select id="b" onchange="chooseServer('b')"><option value="">Select server</option></select><label for="bl">Library</label><select id="bl" onchange="libraryChanged()"><option value="">Select library</option></select></div>
 </div>
 <div class="compare-actions"><details><summary>Advanced comparison settings</summary><label><input type="checkbox" id="exact"> Verify files byte for byte</label><label><input type="checkbox" id="fullCompare"> Refresh all Plex metadata (ignore temporary cache)</label><p class="muted">Slower but confirms identical files. Requires access to both storage folders; required for photos.</p></details><div class="compare-action-buttons"><button class="primary-action" id="compareButton" disabled onclick="compare()">Compare libraries</button></div></div></section><section id="resultsSection" hidden><h2>3. Choose what to transfer</h2><button id="liveDiagnosticButton" type="button" hidden onclick="openLiveDiagnostic()">Test destination</button>
-<p id="databaseComparisonNotice" class="muted" hidden>Comparison uses Plex library records. Selected files are checked before copying; a missing Plex record does not prove the file is absent.</p><div id="savedComparisonNotice" hidden><p id="savedComparisonMessage" role="status" aria-live="polite"></p><button id="refreshSavedComparison" type="button" class="primary-action" onclick="compare({scroll:false})">Refresh comparison</button></div><div id="resultFilters" class="compare-filters" hidden><label>Show<select id="filter" onchange="resetPage()"><option value="Missing from Destination" selected>Missing from destination Plex</option><option value="Date or watched differs">Date added / watched status differs</option><option value="Metadata differs">Different movie information</option><option value="All">All compared items</option><option value="Differences">All differences</option><option value="Source only">Source only</option><option value="Destination only">Destination only</option><optgroup label="File and subtitle details"><option>Different files</option><option>Needs verification</option><option value="Awaiting Plex library scan">Files present; Plex recognition pending</option><option value="Destination file present">Files present; not yet verified</option><option>Multiple versions or files</option><option>Potential missing versions</option><option>Subtitle differences</option><option>Missing external subtitles</option><option>External subtitles reported</option><option>Subtitle information unavailable</option><option>Identical</option><option>Probable match</option><option>Ambiguous</option><option>Unavailable file</option></optgroup></select></label><label>Search<input id="search" placeholder="Title or filename" oninput="resetPage()"></label></div><div id="selectionBar" class="selection-bar" hidden><div><div id="selectionCount" class="selection-count" aria-live="polite">No items selected</div><div class="selection-controls"><button type="button" id="selectAllButton" onclick="selectAllFiltered()" title="Select every matching item, including other pages">Select all results</button><button type="button" id="clearSelectionButton" onclick="chosen.clear();filePicks.clear();draw()" title="Clear every selection, including other pages">Clear selection</button></div></div><div class="action-buttons"><button type="button" id="metadataSyncButton" onclick="syncSelectedMetadata()" hidden title="Copy date added and watched status without copying media files">Copy date added &amp; watched status only</button><button class="primary-action" id="transferPreviewButton" hidden onclick="preview()">Review files to copy</button></div></div><div class="results-toolbar"><span id="counts" role="status" aria-live="polite"></span><label id="fontSizeControl" hidden>Table font size <select id="tableFontSize" onchange="setTableFontSize(this.value)"><option value="11">11 px</option><option value="12">12 px</option><option value="13" selected>13 px</option><option value="14">14 px</option><option value="15">15 px</option><option value="16">16 px</option><option value="18">18 px</option></select></label><label id="pageSizeControl" hidden>Rows per page <select id="pageSize" onchange="resetPage()"><option selected>10</option><option>20</option><option>50</option><option>100</option><option value="all">All</option></select></label></div>
+<p id="databaseComparisonNotice" class="muted" hidden>Comparison uses Plex library records. Selected files are checked before copying; a missing Plex record does not prove the file is absent.</p><div id="savedComparisonNotice" hidden><p id="savedComparisonMessage" role="status" aria-live="polite"></p><button id="refreshSavedComparison" type="button" class="primary-action" onclick="compare({scroll:false})">Refresh comparison</button></div><div id="resultFilters" class="compare-filters" hidden><label>Show<select id="filter" onchange="resetPage()"><option value="Missing from Destination" selected>Missing from destination Plex</option><option value="Date or watched differs">Date added / watched status differs</option><option value="Metadata differs">Different movie information</option><option value="All">All compared items</option><option value="Differences">All differences</option><option value="Source only">Source only</option><option value="Destination only">Destination only</option><optgroup label="File and subtitle details"><option>Different files</option><option>Needs verification</option><option value="Awaiting Plex library scan">Files present; Plex recognition pending</option><option value="Destination file present">Files present; not yet verified</option><option>Multiple versions or files</option><option>Potential missing versions</option><option>Subtitle differences</option><option>Missing external subtitles</option><option>External subtitles reported</option><option>Subtitle information unavailable</option><option>Identical</option><option>Probable match</option><option>Ambiguous</option><option>Unavailable file</option></optgroup></select></label><label>Search<input id="search" placeholder="Title or filename" oninput="resetPage()"></label></div><div id="selectionBar" class="selection-bar" hidden><div><div id="selectionCount" class="selection-count" aria-live="polite">No items selected</div><div class="selection-controls"><button type="button" id="selectAllButton" onclick="selectAllFiltered()" title="Select every matching item, including other pages">Select all results</button><button type="button" id="clearSelectionButton" onclick="chosen.clear();filePicks.clear();draw()" title="Clear every selection, including other pages">Clear selection</button></div></div><div class="action-buttons"><button type="button" id="metadataSyncButton" onclick="syncSelectedMetadata()" hidden title="Copy date added and watched status without copying media files">Copy date added &amp; watched status only</button><button class="primary-action" id="transferPreviewButton" hidden onclick="preview()">Review files to copy</button></div></div><div id="rowMetadataStatus" role="status" aria-live="polite"></div><div class="results-toolbar"><span id="counts" role="status" aria-live="polite"></span><label id="fontSizeControl" hidden>Table font size <select id="tableFontSize" onchange="setTableFontSize(this.value)"><option value="11">11 px</option><option value="12">12 px</option><option value="13" selected>13 px</option><option value="14">14 px</option><option value="15">15 px</option><option value="16">16 px</option><option value="18">18 px</option></select></label><label id="pageSizeControl" hidden>Rows per page <select id="pageSize" onchange="resetPage()"><option selected>10</option><option>20</option><option>50</option><option>100</option><option value="all">All</option></select></label></div>
 <div class="results-scroll" id="resultsScroll" hidden tabindex="0" aria-label="Media comparison results"><table><thead><tr><th scope="col"><button onclick="sortBy('selected')" aria-label="Sort by selection">Selected <span id="sort_selected"></span></button></th><th scope="col"><button onclick="sortBy('title')"><span id="titleHeading">Movie</span> <span id="sort_title"></span></button></th><th scope="col"><span id="sourceHeading">Source</span><div class="column-sort-options"><button type="button" onclick="sortBy('a')" aria-label="Sort by source file size" aria-pressed="false">Size <span id="sort_a"></span></button><button type="button" id="sortAddedA" onclick="sortBy('addedA')" aria-label="Sort by source date added" aria-pressed="false">Added date <span id="sort_addedA"></span></button></div></th><th scope="col"><span id="destinationHeading">Destination</span><div class="column-sort-options"><button type="button" onclick="sortBy('b')" aria-label="Sort by destination file size" aria-pressed="false">Size <span id="sort_b"></span></button><button type="button" id="sortAddedB" onclick="sortBy('addedB')" aria-label="Sort by destination date added" aria-pressed="false">Added date <span id="sort_addedB"></span></button></div></th><th scope="col"><button onclick="sortBy('status')">Status <span id="sort_status"></span></button></th></tr></thead><tbody id="rows"></tbody></table></div>
 <nav id="pagination" hidden class="pagination" aria-label="Comparison pages"></nav><details id="advancedActions" class="advanced-actions" hidden><summary>More options</summary><button type="button" id="collectionButton" hidden onclick="syncCollections()">Copy collection memberships</button><button type="button" id="optionalSourceButton" hidden onclick="connectOptionalSource()">Connect original storage for extra subtitles</button></details></section><dialog id="liveDiagnostic" aria-labelledby="liveDiagnosticTitle">
 <div class="media-modal-heading"><h2 id="liveDiagnosticTitle">Live destination test</h2><button type="button" id="liveDiagnosticClose" aria-label="Close" onclick="this.closest('dialog').close()">×</button></div>
@@ -294,7 +308,13 @@ details[open]>summary{margin-bottom:10px}
 <p class="wizard-help" id="smbSubtitleHelp">Movie transfers use Plex-exposed external SRT subtitles by default. Connecting source storage is optional and can locate additional adjacent SRT files. Photo XMP support is planned.</p>
 <div class="wizard-actions"><button type="button" onclick="closeSmbWizard()">Cancel</button><button type="button" id="smbBack">Back</button><button class="primary-action" type="submit" id="smbConnect">Continue</button></div>
 <button type="button" class="secondary-action" id="smbSkipSource" hidden>Use Plex subtitles instead</button><button type="button" class="secondary-action" id="smbMounted" onclick="requestStorage(true)">Use folders mounted on the PlexBridge computer (advanced)</button>
-</form></dialog><dialog id="mediaModal" aria-labelledby="mediaTitle" style="background:#242a32;color:#eee;border:1px solid #626c79;border-radius:12px;padding:20px;width:min(900px,90vw);max-height:90vh;overflow:auto">
+</form></dialog><dialog id="movieInfoDialog" aria-labelledby="movieInfoTitle">
+<div class="media-modal-heading"><h2 id="movieInfoTitle">Movie details</h2><button type="button" class="media-close-button" aria-label="Close movie details" onclick="$('movieInfoDialog').close()">×</button></div>
+<p id="movieInfoState" role="status" aria-live="polite"></p>
+<div id="movieInfoContent" hidden><div class="movie-info-body" id="movieInfoBody"><img id="movieInfoPoster" alt="Movie poster" hidden><dl id="movieInfoDetails"></dl></div>
+<h3>Top cast</h3><ol id="movieInfoCast"></ol><p id="movieInfoCastEmpty" hidden>Cast information unavailable.</p>
+<p><a id="movieInfoIMDb" target="_blank" rel="noopener noreferrer" hidden>View on IMDb ↗</a></p><small>Details from <span id="movieInfoServer"></span> (Plex). Ratings are labeled by their reported source.</small></div>
+</dialog><dialog id="mediaModal" aria-labelledby="mediaTitle" style="background:#242a32;color:#eee;border:1px solid #626c79;border-radius:12px;padding:20px;width:min(900px,90vw);max-height:90vh;overflow:auto">
 <div class="media-modal-heading"><h2 id="mediaTitle">Media preview</h2><button type="button" class="media-close-button" title="Close preview" aria-label="Close preview" onclick="document.getElementById('mediaModal').close()">×</button></div><img id="photoPlayer" alt="Photo preview" hidden style="max-width:100%;max-height:65vh;object-fit:contain"><div id="previewStage" class="preview-stage" tabindex="0" aria-label="Media player"><audio id="audioPlayer" preload="metadata" hidden></audio><video id="mediaPlayer" playsinline preload="metadata"></video><div id="audioBackdrop" hidden aria-hidden="true"><svg viewBox="0 0 24 24" width="64" height="64" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="2"/><path d="M12 5a7 7 0 0 0-7 7m7 7a7 7 0 0 0 7-7"/></svg></div><button id="centerPlay" type="button" onclick="togglePreviewPlayback()" aria-label="Play preview" title="Play preview">▶</button>
 <div id="previewTimeline" class="player-controls" hidden>
  <input id="previewSeek" type="range" min="0" max="0" step="1" value="0" aria-label="Playback position">
@@ -497,6 +517,7 @@ function maybeFirstComparison(){
 }
 function libraryChanged(){invalidate();updateSwapState();maybeFirstComparison();}
 function invalidate(){
+ clearMovieInfo();rowMetadataFeedback=null;$('rowMetadataStatus').textContent='';
  savedComparisonError='';
  inlineTransferId=null;$('inlineTransferProgress').hidden=true;
  clearTimeout(reconcileTimer);reconciliation.clear();
@@ -834,6 +855,7 @@ $('smbTestLogin').addEventListener('click',testSmbSignIn);
 $('smbForm').addEventListener('submit',e=>{e.preventDefault();smbSubmit();});
 $('smbSkipSource').addEventListener('click',()=>{if(!smbWorking&&smbSide==='a'&&confirm('Continue using Plex-exposed subtitles? Other external files may not be accessible.')){smbSubtitleSkips.add(smbSelectionKey());closeSmbWizard();preview();}});
 const filePicks=new Map();
+let rowMetadataFeedback=null;
 let savedComparisonError='', comparisonStatus=null, comparisonTimer=null, comparisonBusy=false, transferBusy=false, swapBusy=false, remoteTransferBusy=false, previewBusy=false, previewSignature=null;
 function readyToCompare(){return !!(accountId&&servers.a&&servers.b&&$('al').value&&$('bl').value&&resources.length>=2);}
 function selectionSignature(){
@@ -858,9 +880,11 @@ function updateSavedComparisonNotice(){
  button.textContent=needsFolders?'Reconnect folders & refresh':'Refresh comparison';
  button.disabled=busy||!readyToCompare();
 }
+function metadataActionBusy(){return updateBusy||comparisonBusy||transferBusy||swapBusy||remoteTransferBusy||refreshingLibraries||previewBusy||!data?.id;}
 function updateSelectionActions(){
  updateSavedComparisonNotice();
- const busy=updateBusy||comparisonBusy||transferBusy||swapBusy||remoteTransferBusy||refreshingLibraries||previewBusy||!data?.id;
+ const busy=metadataActionBusy();
+ for(const button of document.querySelectorAll('.row-metadata-sync'))button.disabled=busy;
  const matched=[...chosen].filter(i=>data?.rows[i]?.a?.kind==='movie'&&data.rows[i].b&&!data.rows[i].identity_unconfirmed).length;
  const filtered=filteredRows();
  const outside=chosen.size-filtered.filter(({i})=>chosen.has(i)).length;
@@ -1175,10 +1199,46 @@ function syncSelectedMetadata(){
    cancelPreview(false);showActivity('Copy dates & watch status','Updating '+indices.length+' selected movie(s) without copying files.');report('Updating movie information…');
    const result=await api('/metadata/sync',{id:plan,indices});
    if(data?.id!==plan)return;
-   for(const u of result.updates)data.rows[u.index]=u.row;
+   for(const u of result.updates)applyMetadataRowUpdate(u);
    draw();report(result.results.join('\n'));$('reviewSummary').textContent='Update finished. Review the results below.';revealReview();
   }finally{comparisonBusy=false;$('compareButton').disabled=resources.length<2;updateSwapState();}
  });
+}
+function canSyncRowMetadata(r){return r?.status!=='Ambiguous'&&r?.b?.kind==='movie'&&dateWatchedDiffers(r);}
+function applyMetadataRowUpdate(update){
+ const i=update.index,old=data.rows[i],fresh=update.row;
+ // Keep selected file identities, not their positions, if Plex reordered parts.
+ if(chosen.has(i)&&old?.a){
+  const picked=filePicks.get(i)||new Set(old.a.files.map((_,n)=>n));
+  const before=[...picked].map(n=>old.a.files[n]).filter(Boolean);
+  const after=new Set();
+  for(const f of before){
+   const n=fresh.a?.files.findIndex(g=>g.part_id===f.part_id&&g.plex_path===f.plex_path);
+   if(n>=0)after.add(n);
+  }
+  filePicks.set(i,after);
+  if(!after.size)chosen.delete(i);
+ }
+ data.rows[i]=fresh;
+}
+async function syncRowMetadata(i,button){
+ const plan=data?.id,r=data?.rows[i],status=$('rowMetadataStatus');
+ if(metadataActionBusy()||!canSyncRowMetadata(r))return;
+ comparisonBusy=true;updateSwapState();
+ const title=movieTitle(r);
+ rowMetadataFeedback=null;status.textContent='Syncing metadata for '+title+'…';
+ if(button)button.textContent='Syncing metadata…';
+ try{
+  // Any reviewed copy plan may now be stale. Leave checked movies intact.
+  if(job||previewSignature!==null)cancelPreview(false);
+  const result=await api('/metadata/sync',{id:plan,indices:[i]});
+  if(data?.id!==plan)return;
+  for(const u of result.updates)applyMetadataRowUpdate(u);
+  status.textContent=result.results.join(' · ')||'No metadata was updated.';
+  rowMetadataFeedback={plan,index:i,text:status.textContent};
+  draw();
+ }catch(e){if(data?.id===plan){status.textContent=title+': '+e.message;rowMetadataFeedback={plan,index:i,text:status.textContent};draw();}}
+ finally{if(button)button.textContent='Sync metadata';comparisonBusy=false;updateSwapState();}
 }
 function filteredRows(){
  if(!data?.rows)return [];
@@ -1248,9 +1308,19 @@ function draw(){
    }
    selectCell.append(versions);
   }
-  const movieCell=tr.insertCell();movieCell.textContent=movieTitle(r);
+  const movieCell=tr.insertCell();
+  appendMovieTitle(movieCell,r.a||r.b,i,r.a?'a':'b');
   if(r.a&&r.b&&movieTitle({a:r.a})!==movieTitle({a:r.b})){
-   const alt=document.createElement('small');alt.style.display='block';alt.textContent=serverName('b')+': '+movieTitle({a:r.b});movieCell.append(alt);
+   const alt=document.createElement('small');alt.style.display='block';alt.textContent=serverName('b')+': ';appendMovieTitle(alt,r.b,i,'b');movieCell.append(alt);
+  }
+  if(canSyncRowMetadata(r)){
+   const sync=document.createElement('button');sync.type='button';sync.className='row-metadata-sync';sync.textContent='Sync metadata';
+   sync.title='Copy date added and watched status to '+serverName('b')+' without copying files';
+   sync.setAttribute('aria-label','Sync metadata for '+movieTitle(r)+' to '+serverName('b'));
+   sync.disabled=metadataActionBusy();sync.onclick=()=>syncRowMetadata(i,sync);movieCell.append(sync);
+  }
+  if(rowMetadataFeedback?.plan===data.id&&rowMetadataFeedback.index===i){
+   const feedback=document.createElement('small');feedback.style.display='block';feedback.setAttribute('role','status');feedback.textContent=rowMetadataFeedback.text;movieCell.append(feedback);
   }
   for(const [side,m,other] of [['a',r.a,r.b],['b',r.b,r.a]]){
    const cell=tr.insertCell();
@@ -1291,6 +1361,64 @@ function draw(){
  pageButton('Next',page+1,page===pages);pageButton('Last',pages,page===pages);
  const info=document.createElement('span');info.textContent='Page '+page+' of '+pages;nav.append(info);
 }
+const movieInfoCache=new Map();
+let movieInfoGeneration=0;
+function clearMovieInfo(){
+ movieInfoCache.clear();movieInfoGeneration++;
+ if($('movieInfoDialog').open)$('movieInfoDialog').close();
+}
+function appendMovieTitle(cell,m,i,side){
+ const title=movieTitle({a:m});
+ if(m.kind!=='movie'||!data?.id){cell.append(document.createTextNode(title));return;}
+ const link=document.createElement('button');link.type='button';link.className='movie-title-link';
+ link.textContent=title;link.title='View movie details';link.setAttribute('aria-haspopup','dialog');link.onclick=()=>openMovieInfo(i,side);cell.append(link);
+}
+function showMovieInfo(info,side){
+ const details=$('movieInfoDetails'),cast=$('movieInfoCast'),poster=$('movieInfoPoster'),link=$('movieInfoIMDb');
+ details.replaceChildren();cast.replaceChildren();
+ function field(label,value){
+  const dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=label;dd.textContent=value||'Unavailable';details.append(dt,dd);
+ }
+ field('Release date',info.release_date);field('Film rating',info.content_rating);
+ if(!info.ratings.some(r=>r.source==='IMDb'))field('IMDb viewer rating',null);
+ for(const r of info.ratings)field(r.source+' · '+r.kind+' rating',r.score);
+ if(!info.ratings.some(r=>r.kind==='Critic'))field('Critic rating',null);
+ for(const r of info.cast){const li=document.createElement('li');li.textContent=r.name+(r.character?' — '+r.character:'');cast.append(li);}
+ $('movieInfoCastEmpty').hidden=!!info.cast.length;
+ poster.hidden=!info.poster;
+ $('movieInfoBody').classList.toggle('no-poster',!info.poster);
+ if(info.poster)poster.src=info.poster;else poster.removeAttribute('src');
+ link.hidden=!/^tt[0-9]{7,12}$/.test(info.imdb_id||'');
+ if(!link.hidden)link.href='https://www.imdb.com/title/'+info.imdb_id+'/';else link.removeAttribute('href');
+ $('movieInfoServer').textContent=serverName(side);$('movieInfoState').textContent='';
+ $('movieInfoContent').hidden=false;
+}
+async function openMovieInfo(i,side){
+ const plan=data?.id,movie=data?.rows[i]?.[side],modal=$('movieInfoDialog');
+ if(!plan||movie?.kind!=='movie')return;
+ const generation=++movieInfoGeneration;
+ const key=JSON.stringify([plan,side,movie.key,movie.ids,movie.title,movie.year]);
+ $('movieInfoTitle').textContent=movieTitle({a:movie});
+ $('movieInfoContent').hidden=true;$('movieInfoState').textContent='Loading movie details…';
+ $('movieInfoPoster').removeAttribute('src');$('movieInfoIMDb').removeAttribute('href');
+ if(!modal.open)modal.showModal();
+ try{
+  const cached=movieInfoCache.get(key);
+  let info;
+  if(cached&&Date.now()-cached.time<5*60*1000)info=cached.info;
+  else{
+   info=await api('/movie-info/'+encodeURIComponent(plan)+'/'+i+'/'+side);
+   if(generation!==movieInfoGeneration||!modal.open||data?.id!==plan)return;
+   movieInfoCache.delete(key);
+   movieInfoCache.set(key,{info,time:Date.now()});
+   while(movieInfoCache.size>24)movieInfoCache.delete(movieInfoCache.keys().next().value);
+  }
+  if(generation===movieInfoGeneration&&modal.open&&data?.id===plan)showMovieInfo(info,side);
+ }catch(e){
+  if(generation===movieInfoGeneration&&modal.open&&data?.id===plan)$('movieInfoState').textContent='Could not load movie details: '+e.message+'. Close and try again.';
+ }
+}
+$('movieInfoDialog').addEventListener('close',()=>{if(!$('movieInfoDialog').open){movieInfoGeneration++;$('movieInfoPoster').removeAttribute('src');}});
 let mediaBase=null, audioPreview=false, photoPreview=false, playbackModes=[], playbackIndex=0, mediaFile=null, previewOffset=0, previewDuration=0, previewResume=false, previewDragging=false, pendingDirectSeek=null, previewReady=false;
 const playbackLabels={direct:'Direct playback',remux:'FFmpeg remux',transcode:'Plex transcoding',ffmpeg:'Local FFmpeg transcoding'};
 function activePlayer(){return $(audioPreview?'audioPlayer':'mediaPlayer');}

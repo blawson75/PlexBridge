@@ -5,6 +5,7 @@ APP_ROOT=Path(__file__).resolve().parent
 if __name__=='__main__': use_managed_runtime(APP_ROOT)
 from flask import Flask, request, render_template_string, jsonify, abort, session, Response
 import re
+import base64
 import ntpath
 import mimetypes
 import subprocess
@@ -791,10 +792,10 @@ def update_saved_comparison(owner,plan,rows):
         comparison_store.save_snapshot(account,saved)
     except Exception: app.logger.warning('Could not update saved comparison')
 
-def invalidate_movie_cache(owner):
+def invalidate_movie_cache(owner,keys=None):
     account=LOGIN.stable_account(owner)
     if account:
-        try: comparison_store.invalidate_cache(account)
+        try: comparison_store.invalidate_cache(account,keys)
         except Exception: app.logger.warning('Could not invalidate comparison cache')
 
 def local_preview(p, part, server, mode, audio_only, offset=0):
@@ -905,6 +906,97 @@ def local_preview(p, part, server, mode, audio_only, offset=0):
         app.logger.warning('Local preview could not be initialized: mode=%s',mode)
         cleanup()
         return Response('Local FFmpeg preview could not be initialized',status=502)
+
+def imdb_title_id(values):
+    for value in values:
+        match=re.fullmatch(r'(?:com\.plexapp\.agents\.)?imdb://(tt[0-9]{7,12})(?:\?.*)?',str(value or ''),re.I)
+        if match: return match.group(1).lower()
+    return None
+
+def movie_detail_ids(raw):
+    return [g.get('id') for g in raw.findall('Guid') if g.get('id')]+[raw.get('guid')]
+
+def movie_info_fields(raw):
+    """Read one full Plex movie record, without triggering lazy metadata requests."""
+    ratings=[]
+    for field in ('rating','audienceRating'):
+        try: value=float(raw.get(field,''))
+        except (ValueError,TypeError): continue
+        if not math.isfinite(value) or not 0<=value<=10: continue
+        scheme=(raw.get(field+'Image') or '').split('://',1)[0].lower()
+        if scheme=='imdb': source,kind,score='IMDb','Viewer',f'{value:g}/10'
+        elif scheme in ('themoviedb','tmdb'): source,kind,score='TMDb','Viewer',f'{value:g}/10'
+        elif scheme=='rottentomatoes':
+            source,kind,score='Rotten Tomatoes',('Critic' if field=='rating' else 'Viewer'),f'{round(value*10)}%'
+        else: source,kind,score='Plex (source unspecified)',('Critic' if field=='rating' else 'Viewer'),f'{value:g}/10'
+        entry=dict(source=source,kind=kind,score=score)
+        if entry not in ratings: ratings.append(entry)
+    cast=[]
+    for role in raw.findall('Role'):
+        if not (role.get('tag') or '').strip(): continue
+        cast.append({'name':role.get('tag'),'character':role.get('role') or None})
+        if len(cast)==5: break
+    date=raw.get('originallyAvailableAt') or ''
+    try:
+        from datetime import date as date_type
+        date=date_type.fromisoformat(date).isoformat()
+    except ValueError: date=None
+    return dict(title=raw.get('title'),year=raw.get('year'),release_date=date,
+                content_rating=raw.get('contentRating'),ratings=ratings,cast=cast,
+                imdb_id=imdb_title_id(movie_detail_ids(raw)))
+
+def movie_poster(p,raw,key):
+    # Proxy only this movie's Plex thumbnail; never expose the server token,
+    # follow redirects, or accept a URL from the client.
+    thumb=raw.get('thumb') or ''
+    if not re.fullmatch(r'/library/metadata/'+re.escape(str(key))+r'/thumb(?:/[0-9]+)?',thumb): return None
+    try:
+        with requests.get(p.url('/photo/:/transcode',includeToken=False),
+                          params={'url':thumb,'width':180,'height':270,'minSize':1,'upscale':0},
+                          headers={'X-Plex-Token':p._token,'Accept-Encoding':'identity'},
+                          stream=True,timeout=(4,8),allow_redirects=False) as response:
+            mime=response.headers.get('Content-Type','').split(';',1)[0].strip().lower()
+            if response.status_code!=200 or mime not in ('image/jpeg','image/png','image/webp'): return None
+            content=bytearray()
+            for chunk in response.iter_content(65536):
+                content.extend(chunk)
+                if len(content)>1024*1024: return None
+            if not content: return None
+            return 'data:'+mime+';base64,'+base64.b64encode(content).decode('ascii')
+    except (requests.RequestException,OSError,ValueError): return None
+
+@app.get('/movie-info/<plan>/<int:row>/<side>')
+def movie_info(plan,row,side):
+    entry=PLANS.get(plan)
+    if not entry or side not in ('a','b'): return jsonify(error='Comparison is no longer available. Refresh the comparison.'),404
+    q,rows=entry
+    servers=[SERVERS.get(q[k]) for k in ('a','b')]
+    if any(not s or s['owner']!=session.get('owner') for s in servers): return jsonify(error='Comparison is not available for this account.'),403
+    if not 0<=row<len(rows): return jsonify(error='Movie not found.'),404
+    movie=rows[row].get(side)
+    if not movie or movie.get('kind')!='movie': return jsonify(error='Movie not found.'),404
+    p=connect(SERVERS[q[side]])
+    section=p.library.section(q[side+'l'])
+    item=p.fetchItem(int(movie['key']),params={'includeGuids':1})
+    raw=item._data
+    if (section.type!='movie' or raw.get('type')!='movie' or
+        str(item.librarySectionID)!=str(section.key) or str(item.ratingKey)!=str(movie['key'])):
+        return jsonify(error='Movie changed. Refresh the comparison.'),409
+    ids=set(movie.get('ids') or [])
+    live_ids={value for value in movie_detail_ids(raw) if value}
+    old_imdb,new_imdb=imdb_title_id(ids),imdb_title_id(live_ids)
+    # Never return details for a different movie if Plex reused a rating key.
+    if ((old_imdb and new_imdb and old_imdb!=new_imdb) or
+        (not ids.intersection(live_ids) and not (old_imdb and old_imdb==new_imdb) and
+         ((ids and live_ids) or (movie.get('title') or '').casefold()!=(raw.get('title') or '').casefold() or
+          str(movie.get('year') or '')!=str(raw.get('year') or '')))):
+        return jsonify(error='Movie identity changed. Refresh the comparison.'),409
+    info=movie_info_fields(raw)
+    if info['imdb_id'] is None: info['imdb_id']=old_imdb
+    info['poster']=movie_poster(p,raw,movie['key'])
+    response=jsonify(info)
+    response.headers['Cache-Control']='private, no-store'
+    return response
 
 @app.get('/media-preview/<plan>/<int:row>/<side>/<int:file_index>')
 def media_preview(plan,row,side,file_index):
@@ -1277,6 +1369,23 @@ def verify_comparison_row():
     finally:
         with LOCK: COMPARISONS.pop(key,None)
 
+def metadata_updated_row(row,live_a,live_b,q):
+    def same_files(old,new):
+        def signature(f):
+            return {k:v for k,v in f.items() if k not in ('sha256','path')}
+        return [signature(f) for f in old['files']]==[signature(f) for f in new['files']]
+    if same_files(row['a'],live_a) and same_files(row['b'],live_b):
+        a=dict(live_a,files=row['a']['files']); b=dict(live_b,files=row['b']['files'])
+        fresh=dict(row,a=a,b=b)
+        if row['status'] in ('Identical','Probable match','Metadata differs'):
+            fresh['status']=compare([a],[b])[0]['status']
+        return fresh
+    fresh=compare([live_a],[live_b])[0]
+    fresh['source_candidates']=source_candidates(fresh)
+    mark_previous_transfers([fresh],q,JOBS.values())
+    annotate_subtitles(fresh)
+    return fresh
+
 @app.post('/metadata/sync')
 def sync_selected_metadata():
     q,rows,src,dst=plan_owned(request.json['id'])
@@ -1290,8 +1399,9 @@ def sync_selected_metadata():
     try:
         sp,dp=connect(src),connect(dst)
         section=dp.library.section(q['bl']); source_section=sp.library.section(q['al'])
-        invalidate_movie_cache(owner)
-        if section.type!='movie': raise ValueError('Metadata sync currently supports movies only')
+        # Do not evict the entire library cache for a one-movie metadata edit.
+        invalidate_movie_cache(owner,[m['key'] for i in indices for m in (rows[i].get('a'),rows[i].get('b')) if m])
+        if section.type!='movie' or source_section.type!='movie': raise ValueError('Metadata sync currently supports movies only')
         results=[];updates=[]
         for i in dict.fromkeys(indices):
             r=rows[i];a,b=r.get('a'),r.get('b')
@@ -1302,14 +1412,14 @@ def sync_selected_metadata():
                 target=dp.fetchItem(int(b['key']))
                 live_a=inventory(src,q['al'],source_section,items=[source],database_only=True)[0]
                 live_b=inventory(dst,q['bl'],section,items=[target],database_only=True)[0]
-                if not matches(a,live_a) or not matches(live_a,live_b) or str(source.librarySectionID)!=str(source_section.key) or str(target.librarySectionID)!=str(section.key): raise ValueError('Movie identity changed')
+                if not matches(a,live_a) or not matches(b,live_b) or not matches(live_a,live_b) or str(source.librarySectionID)!=str(source_section.key) or str(target.librarySectionID)!=str(section.key): raise ValueError('Movie identity changed')
                 errors=sync_movie_metadata(source,target)
                 target=dp.fetchItem(int(b['key']))
                 live_b=inventory(dst,q['bl'],section,items=[target],database_only=True)[0]
-                fresh=compare([live_a],[live_b])[0]
-                fresh['source_candidates']=source_candidates(fresh)
-                mark_previous_transfers([fresh],q,JOBS.values())
-                annotate_subtitles(fresh);rows[i]=fresh;updates.append({'index':i,'row':fresh})
+                # Keep existing storage/checksum evidence when Plex still
+                # reports the same files; metadata edits don't read media.
+                fresh=metadata_updated_row(r,live_a,live_b,q)
+                rows[i]=fresh;updates.append({'index':i,'row':fresh})
                 results.append(a['title']+': '+('; '.join(errors) if errors else 'Date added and watched status verified'))
             except Exception as e:
                 results.append(a['title']+': metadata sync failed ('+type(e).__name__+')')

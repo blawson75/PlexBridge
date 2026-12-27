@@ -124,6 +124,22 @@ whole-library checksum pass. Old storage connections and authorization are not
 restored. An active comparison itself cannot survive a PlexBridge process
 restart.
 
+Click a movie title in a live comparison to see its poster thumbnail, release
+date, film certification, viewer/critic ratings and first five cast members
+with character names when available. Details come from that movie's Plex
+metadata, not a direct IMDb API. Rating sources are labeled (IMDb, Rotten
+Tomatoes, TMDb or unspecified), and unavailable fields are identified as such.
+Use **View on IMDb** when a valid IMDb title ID is present. Movie details load
+only on demand and are briefly cached in the current browser session.
+
+When a matched movie's date added or watched status differs, click its
+**Sync metadata** link to immediately update just that movie on the destination.
+No checkbox selection or file copy is required. Existing movie/file selections
+are retained (except a selected file that Plex no longer reports); any already
+reviewed copy plan must be reviewed again. The row refreshes and the results
+area reports whether the metadata was verified. Unconfirmed or ambiguous
+matches do not offer this action.
+
 To repair movies already copied, choose **Date added / watched status differs**,
 click **Select all results**, then **Copy date added & watched status only**.
 PlexBridge updates matched destination records without transferring movie or

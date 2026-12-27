@@ -47,9 +47,10 @@ def save_cache(account, scope, records):
         db.execute('DELETE FROM movie_cache WHERE account=? AND scope=?', (account,scope))
         db.executemany('INSERT INTO movie_cache VALUES (?,?,?,?,?,?)', [(account,scope,k,f,updated,json.dumps(row)) for k,f,updated,row in records])
 
-def invalidate_cache(account):
+def invalidate_cache(account,keys=None):
     with database() as db:
-        db.execute('DELETE FROM movie_cache WHERE account=?',(account,))
+        if keys is None: db.execute('DELETE FROM movie_cache WHERE account=?',(account,))
+        else: db.executemany('DELETE FROM movie_cache WHERE account=? AND key=?',[(account,str(key)) for key in set(keys)])
 
 def save_snapshot(account, payload):
     with database() as db:

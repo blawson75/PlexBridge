@@ -931,6 +931,7 @@ def movie_info_fields(raw):
         else: source,kind,score='Plex (source unspecified)',('Critic' if field=='rating' else 'Viewer'),f'{value:g}/10'
         entry=dict(source=source,kind=kind,score=score)
         if entry not in ratings: ratings.append(entry)
+    genres=list(dict.fromkeys(tag for genre in raw.findall('Genre') if (tag:=(genre.get('tag') or '').strip())))
     cast=[]
     for role in raw.findall('Role'):
         if not (role.get('tag') or '').strip(): continue
@@ -942,7 +943,7 @@ def movie_info_fields(raw):
         date=date_type.fromisoformat(date).isoformat()
     except ValueError: date=None
     return dict(title=raw.get('title'),year=raw.get('year'),release_date=date,
-                content_rating=raw.get('contentRating'),ratings=ratings,cast=cast,
+                content_rating=raw.get('contentRating'),genres=genres,ratings=ratings,cast=cast,
                 imdb_id=imdb_title_id(movie_detail_ids(raw)))
 
 def movie_poster(p,raw,key):

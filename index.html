@@ -1379,7 +1379,7 @@ function showMovieInfo(info,side){
  function field(label,value){
   const dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=label;dd.textContent=value||'Unavailable';details.append(dt,dd);
  }
- field('Release date',info.release_date);field('Film rating',info.content_rating);
+ field('Release date',info.release_date);field('Genre',info.genres?.join(', '));field('Film rating',info.content_rating);
  if(!info.ratings.some(r=>r.source==='IMDb'))field('IMDb viewer rating',null);
  for(const r of info.ratings)field(r.source+' · '+r.kind+' rating',r.score);
  if(!info.ratings.some(r=>r.kind==='Critic'))field('Critic rating',null);

@@ -15,6 +15,7 @@ import comparison_store as store
 def raw_movie(key=1, imdb='tt0123456', **attrs):
     values=dict(type='movie',ratingKey=str(key),title='Example',year='2000',
                 originallyAvailableAt='2000-06-01',contentRating='PG-13',
+                summary=' A fictional story with two heroes. ',
                 thumb=f'/library/metadata/{key}/thumb/123',
                 rating='8.4',ratingImage='rottentomatoes://image.rating.ripe',
                 audienceRating='7.5',audienceRatingImage='imdb://image.rating')
@@ -33,6 +34,8 @@ class MovieInfoTests(unittest.TestCase):
         self.assertEqual(data['release_date'],'2000-06-01')
         self.assertEqual(data['content_rating'],'PG-13')
         self.assertEqual(data['genres'],['Action','Adventure','Comedy'])
+        self.assertEqual(data['synopsis'],'A fictional story with two heroes.')
+        self.assertIsNone(pb.movie_info_fields(raw_movie(summary='   '))['synopsis'])
         self.assertEqual(data['ratings'],[
             dict(source='Rotten Tomatoes',kind='Critic',score='84%'),
             dict(source='IMDb',kind='Viewer',score='7.5/10')])
@@ -42,6 +45,7 @@ class MovieInfoTests(unittest.TestCase):
         self.assertEqual(empty['imdb_id'],'tt7654321')
         self.assertEqual(empty['ratings'],[])
         self.assertEqual(empty['genres'],[])
+        self.assertIsNone(empty['synopsis'])
         self.assertIsNone(empty['release_date'])
         self.assertEqual(pb.movie_info_fields(raw_movie(ratingImage='imdb://image.rating',audienceRatingImage='themoviedb://image.rating'))['ratings'][0]['kind'],'Viewer')
         self.assertIsNone(pb.imdb_title_id(['imdb://tt1234567/invalid']))
@@ -193,15 +197,17 @@ async function api(path,body){requests.push({path,body});return reply;}
  assert.match($('rowMetadataStatus').textContent,/verified/);
  assert.equal(comparisonBusy,false);assert.equal(draws,1);
  assert.equal(requests.length,1);
- reply={release_date:'2000-06-01',content_rating:'PG-13',genres:['Action','Adventure'],ratings:[],cast:[],imdb_id:'tt0123456',poster:null};
+ reply={release_date:'2000-06-01',content_rating:'PG-13',genres:['Action','Adventure'],synopsis:'A fictional <story>.',ratings:[],cast:[],imdb_id:'tt0123456',poster:null};
  await openMovieInfo(0,'a');
  assert.equal(requests[1].path,'/movie-info/plan/0/a');
  assert.equal($('movieInfoIMDb').href,'https://www.imdb.com/title/tt0123456/');
  const genreField=()=>$('movieInfoDetails').children[$('movieInfoDetails').children.findIndex(n=>n.textContent==='Genre')+1].textContent;
  assert.equal(genreField(),'Action, Adventure');
+ assert.equal($('movieInfoSynopsis').textContent,'A fictional <story>.');
  await openMovieInfo(0,'a');assert.equal(requests.length,2);
- clearMovieInfo();reply={...reply,genres:[]};await openMovieInfo(0,'a');assert.equal(requests.length,3);
+ clearMovieInfo();reply={...reply,genres:[],synopsis:null};await openMovieInfo(0,'a');assert.equal(requests.length,3);
  assert.equal(genreField(),'Unavailable');
+ assert.equal($('movieInfoSynopsis').textContent,'Synopsis unavailable.');
  assert.deepEqual([...chosen],[0,1]);
 })().catch(e=>{console.error(e);process.exitCode=1});
 """

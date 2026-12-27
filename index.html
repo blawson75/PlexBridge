@@ -241,6 +241,7 @@ details[open]>summary{margin-bottom:10px}
 #movieInfoDetails{margin:0;overflow-wrap:anywhere}
 #movieInfoDetails dt{color:#bbc4cf;font-size:.9em;margin-top:8px}
 #movieInfoDetails dd{margin:2px 0 0}
+#movieInfoSynopsis{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5}
 #movieInfoCast{padding-left:20px;line-height:1.5}
 #movieInfoDialog a{color:#f5bd50}
 @media(max-width:430px){.movie-info-body{grid-template-columns:96px minmax(0,1fr);gap:12px}}
@@ -312,6 +313,7 @@ details[open]>summary{margin-bottom:10px}
 <div class="media-modal-heading"><h2 id="movieInfoTitle">Movie details</h2><button type="button" class="media-close-button" aria-label="Close movie details" onclick="$('movieInfoDialog').close()">×</button></div>
 <p id="movieInfoState" role="status" aria-live="polite"></p>
 <div id="movieInfoContent" hidden><div class="movie-info-body" id="movieInfoBody"><img id="movieInfoPoster" alt="Movie poster" hidden><dl id="movieInfoDetails"></dl></div>
+<h3>Synopsis</h3><p id="movieInfoSynopsis"></p>
 <h3>Top cast</h3><ol id="movieInfoCast"></ol><p id="movieInfoCastEmpty" hidden>Cast information unavailable.</p>
 <p><a id="movieInfoIMDb" target="_blank" rel="noopener noreferrer" hidden>View on IMDb ↗</a></p><small>Details from <span id="movieInfoServer"></span> (Plex). Ratings are labeled by their reported source.</small></div>
 </dialog><dialog id="mediaModal" aria-labelledby="mediaTitle" style="background:#242a32;color:#eee;border:1px solid #626c79;border-radius:12px;padding:20px;width:min(900px,90vw);max-height:90vh;overflow:auto">
@@ -1384,6 +1386,7 @@ function showMovieInfo(info,side){
  for(const r of info.ratings)field(r.source+' · '+r.kind+' rating',r.score);
  if(!info.ratings.some(r=>r.kind==='Critic'))field('Critic rating',null);
  for(const r of info.cast){const li=document.createElement('li');li.textContent=r.name+(r.character?' — '+r.character:'');cast.append(li);}
+ $('movieInfoSynopsis').textContent=info.synopsis||'Synopsis unavailable.';
  $('movieInfoCastEmpty').hidden=!!info.cast.length;
  poster.hidden=!info.poster;
  $('movieInfoBody').classList.toggle('no-poster',!info.poster);

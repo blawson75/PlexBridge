@@ -943,7 +943,8 @@ def movie_info_fields(raw):
         date=date_type.fromisoformat(date).isoformat()
     except ValueError: date=None
     return dict(title=raw.get('title'),year=raw.get('year'),release_date=date,
-                content_rating=raw.get('contentRating'),genres=genres,ratings=ratings,cast=cast,
+                content_rating=raw.get('contentRating'),genres=genres,
+                synopsis=(raw.get('summary') or '').strip() or None,ratings=ratings,cast=cast,
                 imdb_id=imdb_title_id(movie_detail_ids(raw)))
 
 def movie_poster(p,raw,key):

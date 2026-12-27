@@ -125,7 +125,7 @@ restored. An active comparison itself cannot survive a PlexBridge process
 restart.
 
 Click a movie title in a live comparison to see its poster thumbnail, release
-date, genres, film certification, viewer/critic ratings and first five cast members
+date, genres, film certification, viewer/critic ratings, synopsis and first five cast members
 with character names when available. Details come from that movie's Plex
 metadata, not a direct IMDb API. Rating sources are labeled (IMDb, Rotten
 Tomatoes, TMDb or unspecified), and unavailable fields are identified as such.

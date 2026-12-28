@@ -99,23 +99,51 @@ button:not(:disabled):active{filter:brightness(1.15)}
 .preview-stage:fullscreen video{max-height:none}
 @media(max-width:600px){.player-buttons{gap:2px}.player-buttons button{min-width:26px;padding:3px}.player-time{font-size:11px}#previewVolume{width:45px}#previewTimeline.player-controls{padding:18px 7px 5px}.preview-stage{min-height:190px}}
 @media(pointer:coarse){.player-buttons button{min-height:40px}.preview-stage.controls-idle:focus-within #previewTimeline{opacity:1;pointer-events:auto}}
-#smbDialog{background:#242a32;color:#eee;border:1px solid #626c79;border-radius:12px;padding:20px;width:min(600px,calc(100vw - 48px));max-height:85vh;overflow:auto;box-sizing:border-box}
+#smbDialog{background:#242a32;color:#eee;border:1px solid #626c79;border-radius:14px;padding:20px;width:min(650px,calc(100vw - 24px));max-height:90vh;max-height:90dvh;overflow:auto;scroll-padding-bottom:135px;box-sizing:border-box;color-scheme:dark}
 #smbDialog [hidden]{display:none!important}
-.wizard-destination{color:#e5a00d;font-weight:600;margin:0 0 14px}
+.wizard-destination{color:#f5bd50;font-weight:650;margin:0 0 8px;overflow-wrap:anywhere}
+.wizard-route{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:10px;padding:12px;background:#191e25;border:1px solid #48515b;border-radius:9px;margin-bottom:14px}
+.wizard-route small,.wizard-route strong,.wizard-route span:not(.route-arrow){display:block;overflow-wrap:anywhere}
+.wizard-route small{margin-bottom:4px}
+.wizard-route span:not(.route-arrow){font-size:12px;color:#bbc4cf;margin-top:4px}
+.route-arrow{font-size:20px;color:#e5a00d}
 .wizard-progress{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;font-size:12px;margin:12px 0}
-.wizard-progress span{padding:8px 4px;border-bottom:3px solid #48515b;color:#bbc4cf;text-align:center}
-.wizard-progress span.current{border-color:#e5a00d;color:#fff;font-weight:600}
-#smbDialog .wizard-page{background:#303842;padding:14px;margin:12px 0}
-#smbDialog h3{margin-top:0}
-#smbDialog label{display:block;margin-top:10px}
+.wizard-progress span{padding:8px 4px;border-bottom:3px solid #48515b;color:#aeb8c5;text-align:center}
+.wizard-progress span.current{border-color:#e5a00d;color:#fff;font-weight:650}
+.wizard-progress span.done{border-color:#669d7c;color:#c4d7cc}
+#smbDialog .wizard-page{background:#303842;padding:16px;margin:12px 0;border:1px solid #48515b;border-radius:9px}
+#smbDialog h3{margin:0 0 8px;font-size:17px}
+#smbDialog p{line-height:1.45}
+#smbDialog label{display:block;margin-top:12px;font-weight:550}
 #smbDialog input:not([type=checkbox]),#smbDialog select{display:block;width:100%;box-sizing:border-box;margin:5px 0}
-#smbDialog .wizard-help{font-size:12px;color:#bbc4cf;line-height:1.5}
-#smbStatus{color:#e5a00d;min-height:1.3em;overflow-wrap:anywhere}
-.wizard-actions{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:5px}
+#smbDialog .wizard-help{font-size:12px;color:#bbc4cf;line-height:1.5;margin:7px 0 0}
+.wizard-method{padding:12px;border:1px solid #626c79;border-radius:8px;margin-top:10px}
+.wizard-method.recommended{border-color:#e5a00d;background:#252a31}
+.wizard-method h4{margin:0 0 4px;font-size:14px}
+.wizard-method p{margin:0 0 8px}
+.wizard-method button{margin:4px 0 0}
+.wizard-details{font-size:13px;margin:12px 0 0;color:#c8d0da}
+.wizard-details summary{cursor:pointer}
+.wizard-fields{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}
+#smbManualFields{margin-top:12px;border-top:1px solid #59636e;padding-top:4px}
+#smbStatus{color:#f5bd50;overflow-wrap:anywhere;margin:0;max-height:9em;overflow:auto}
+#smbStatus:empty{display:none}
+#smbBusyIndicator{display:flex;align-items:center;gap:9px;margin:0 0 10px;color:#e9edf2}
+.wizard-footer{position:sticky;bottom:-20px;background:#242a32;z-index:2;padding:12px 0 14px;border-top:1px solid #48515b;margin-top:12px}
+.wizard-actions{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.wizard-actions>div{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.wizard-actions button{margin:0}
+#smbSkipSource{margin:0 0 10px;background:transparent;border:0;color:#f5bd50;text-decoration:underline;padding:4px 0}
+#storageFields>div{padding:12px 0;border-top:1px solid #59636e}
+@media(max-width:480px){ #smbDialog{padding:15px}.wizard-footer{bottom:-15px}.wizard-fields{grid-template-columns:1fr}.wizard-route{gap:6px}.wizard-progress{font-size:11px}.wizard-actions{align-items:stretch}.wizard-actions>div{justify-content:flex-end;flex:1}.wizard-actions button{min-height:40px}}
 
-#backToTop{position:fixed;right:calc(18px + env(safe-area-inset-right, 0px));bottom:calc(18px + env(safe-area-inset-bottom, 0px));z-index:20;width:48px;height:48px;margin:0;padding:0;display:grid;place-items:center;border-radius:50%;background:#e5a00d;color:#171b21;border:1px solid #ffc44d;box-shadow:0 3px 12px #0006}
-#backToTop[hidden]{display:none!important}
+#floatingActions{position:fixed;right:calc(18px + env(safe-area-inset-right, 0px));bottom:calc(18px + env(safe-area-inset-bottom, 0px));z-index:20;display:flex;gap:9px;align-items:center;max-width:calc(100vw - 36px);pointer-events:none}
+#floatingActions button{pointer-events:auto;margin:0;box-shadow:0 3px 12px #0006}
+#floatingReview{min-height:48px;max-width:calc(100vw - 105px);border-radius:25px;padding:9px 17px;line-height:1.2;white-space:normal;text-align:center}
+#backToTop{width:48px;height:48px;flex:0 0 48px;padding:0;display:grid;place-items:center;border-radius:50%;background:#e5a00d;color:#171b21;border:1px solid #ffc44d}
+#floatingActions button[hidden]{display:none!important}
 #backToTop svg{width:24px;height:24px}
+@media(max-width:480px){ #floatingActions{right:calc(10px + env(safe-area-inset-right, 0px));bottom:calc(10px + env(safe-area-inset-bottom, 0px));gap:6px}#floatingReview{padding:9px 12px;font-size:13px}}
 </style><style>
 html.busy, html.busy * {
     cursor: wait !important;
@@ -227,7 +255,7 @@ details[open]>summary{margin-bottom:10px}
 .monitor-actions{justify-content:flex-end;margin-top:18px}
 #transferMetadata,#inlineTransferMetadata{padding:10px 12px;background:#1b2027;border-radius:7px;color:#e9edf2}
 #transferMonitor p{margin:8px 0 12px}
-#smbDialog .wizard-actions{margin-top:16px}
+
 @media(max-width:800px){body{padding:12px}section{padding:15px}.results-scroll{max-height:none;overflow-x:auto;overflow-y:visible}.results-scroll table{min-width:720px}.results-scroll th{position:static}.account-settings details{margin-left:0}}
 @media(max-width:620px){ #resultFilters{grid-template-columns:1fr}.selection-bar{align-items:stretch}.selection-controls,.action-buttons{width:100%}.action-buttons button{flex:1}.compare-actions details{width:100%}.compare-action-buttons{width:100%}.review-actions button{flex:1}.app-header h1{font-size:25px}section{padding:12px}}
 .movie-title-link,.row-metadata-sync{display:inline;padding:0;margin:0;border:0;background:transparent;color:#f5bd50;text-align:left;text-decoration:underline;text-underline-offset:3px;font:inherit;white-space:normal;overflow-wrap:anywhere}
@@ -245,6 +273,7 @@ details[open]>summary{margin-bottom:10px}
 #movieInfoCast{padding-left:20px;line-height:1.5}
 #movieInfoDialog a{color:#f5bd50}
 @media(max-width:430px){.movie-info-body{grid-template-columns:96px minmax(0,1fr);gap:12px}}
+body{padding-bottom:calc(84px + env(safe-area-inset-bottom, 0px))}
 </style></head><body><header class="app-header"><div><h1>PlexBridge <small>0.2.0-dev{% if revision %} · {{revision}}{% endif %}</small></h1><p>Copy your media between Plex servers without deleting the originals.</p></div><div class="header-actions"><button type="button" id="checkUpdate" onclick="checkForUpdate()">Check for update</button><button type="button" id="transferMonitorButton" hidden onclick="showTransferMonitor()">Transfer history</button><span id="updateMessage" class="update-message" role="status" aria-live="polite"></span></div></header><div id="operationStatus" role="status" aria-live="polite"></div><section><h2>1. Sign in to Plex</h2><div class="account-row"><p class="muted">Use the Plex account that owns both servers.</p>
 <button id="signIn" onclick="signIn()">Sign in with Plex</button>
 <span id="loginStatus" role="status" aria-live="polite"></span></div><div id="sessionControls" class="account-settings" hidden><button id="signOut" onclick="signOut()">Sign out</button><details><summary>Session settings</summary><label>Sign out after inactivity (minutes) <input id="idleMinutes" type="number" min="1" max="1440" value="60" style="width:85px"></label><button onclick="saveSessionSettings()">Save</button></details></div>
@@ -282,33 +311,47 @@ details[open]>summary{margin-bottom:10px}
 <button type="button" id="liveTestRun" onclick="runLiveIntegration()">Run full transfer test</button></details>
 <pre id="liveDiagnosticLog" role="status" aria-live="polite" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre>
 </dialog><dialog id="smbDialog" aria-labelledby="smbTitle"><form id="smbForm">
-<div class="media-modal-heading"><h2 id="smbTitle">Connect media storage</h2><button type="button" class="media-close-button" aria-label="Close connection wizard" title="Close" onclick="closeSmbWizard()">×</button></div>
+<div class="media-modal-heading"><h2 id="smbTitle">Connect your storage</h2><button type="button" class="media-close-button" aria-label="Close connection wizard" title="Close" onclick="closeSmbWizard()">×</button></div>
+<div class="wizard-route" aria-label="Transfer direction">
+ <div><small>Copy from</small><strong id="smbRouteSource"></strong><span id="smbSourceState"></span></div>
+ <span class="route-arrow" aria-hidden="true">→</span>
+ <div><small>Copy to</small><strong id="smbRouteDestination"></strong><span id="smbDestinationState"></span></div>
+</div>
 <p id="smbDestination" class="wizard-destination"></p>
-<div id="smbProgress" class="wizard-progress" aria-label="Connection progress"><span id="smbStep1">1. Get started</span><span id="smbStep2">2. Sign in</span><span id="smbStep3">3. Find folder</span><span id="smbStep4">4. Verify</span></div>
+<div id="smbProgress" class="wizard-progress" aria-label="Connection progress"><span id="smbStep1">1. Connection type</span><span id="smbStep2">2. Sign in</span><span id="smbStep3">3. Choose folder</span><span id="smbStep4">4. Test access</span></div>
 <section class="wizard-page" data-smb-step="1">
-<h3>Connect to network storage</h3><p id="smbRoleHelp"></p><p>Choose <strong>Connect to network storage</strong> to find the shared folder on your NAS or computer. Use its storage username and password if asked. You do not need to mount any folders on the PlexBridge computer.</p><p>No files will be copied until you review and start the transfer.</p>
+<h3>How do you access your media folders?</h3><p id="smbRoleHelp"></p>
+<div class="wizard-method recommended"><h4>Connect to a shared folder (recommended)</h4><p>This is the usual option for a NAS or another computer. PlexBridge will look for its network folder. No mounts or drive mapping needed.</p><button type="submit" class="primary-action" id="smbNetwork">Find my shared folder</button></div>
+<div class="wizard-method"><h4>Use folders already connected to this computer</h4><p>Choose this only if the media folders are already mounted on the computer running PlexBridge, not merely on a Plex server.</p><button type="button" class="secondary-action" id="smbMounted" onclick="requestStorage(true)">Use existing folder connections</button></div>
+<p class="wizard-help" id="smbSubtitleHelp">PlexBridge can read your originals through Plex. Connecting original storage is optional for extra subtitle files.</p>
 </section>
 <section class="wizard-page" data-smb-step="2" hidden>
-<h3>Sign in to your network storage</h3><p>Use the account you normally use to open shared folders on the destination NAS or computer. This may be different from your Plex account. <span id="smbAccessHelp">The account needs permission to create files in the destination movie folder.</span></p>
-<label for="smbHostChoice">Detected storage addresses</label><select id="smbHostChoice"></select><label for="smbDiscoveryHost">Storage address to use</label><input id="smbDiscoveryHost" placeholder="e.g. 192.168.0.100"><p class="wizard-help">Confirm this is the NAS or computer you trust with your storage credentials. You can correct the address without knowing the share name. </p><label for="smbUser">Storage username</label><input id="smbUser" autocomplete="username" placeholder="Your NAS or computer username">
-<label for="smbPassword">Storage password</label><input id="smbPassword" type="password" autocomplete="current-password"><button type="button" id="smbTestLogin">Check username and password</button>
-<p class="wizard-help">Not sure? Check the Users or Shared Folders settings in your NAS administration page, or ask the person who manages it. Leave both fields blank only if the share permits guest access. Credentials are used for this session only.</p>
+<h3 id="smbSignInTitle">Sign in to your storage</h3><p>Use the username and password you normally use to open the shared folder, <strong>not necessarily your Plex login.</strong> <span id="smbAccessHelp"></span></p>
+<label for="smbDiscoveryHost">Storage address (name or IP address)</label><input id="smbDiscoveryHost" placeholder="e.g. SynNAS or 192.168.0.100" autocomplete="off" aria-describedby="smbAddressHelp"><p id="smbAddressHelp" class="wizard-help">Check that this is the NAS or computer where your files are stored before entering its password.</p>
+<div id="smbDetectedAddresses" hidden><label for="smbHostChoice">Other detected addresses</label><select id="smbHostChoice"></select></div>
+<div class="wizard-fields"><div><label for="smbUser">Storage username</label><input id="smbUser" autocomplete="username" placeholder="Your storage username"></div><div><label for="smbPassword">Storage password</label><input id="smbPassword" type="password" autocomplete="current-password"></div></div>
+<p class="wizard-help">For a guest share, leave both fields blank. Your credentials are kept for this session only.</p>
+<button type="button" class="secondary-action" id="smbManualDirect">Enter a known shared folder instead</button>
+<details class="wizard-details" id="smbLoginHelp"><summary>Having trouble signing in?</summary><p>Find the username in your NAS's Users settings, or ask its administrator. Test the sign-in separately if you're unsure about the username or password.</p><button type="button" id="smbTestLogin">Test sign-in</button></details>
 </section>
 <section class="wizard-page" data-smb-step="3" hidden>
-<h3 id="smbFindTitle">Find the movie folder</h3><p id="smbFindHelp">PlexBridge will use the server address and movie locations reported by Plex to find matching shared folders.</p>
-<div id="smbMatches" hidden><label for="smbMapping">Matching folders</label><select id="smbMapping"></select><p class="wizard-help">Choose the folder that contains the destination library. Each option matched known movie filenames and sizes.</p></div>
-<details id="smbAdvanced"><summary>Enter a folder manually</summary>
-<label><input id="smbManual" type="checkbox">Use manual connection settings</label>
-<label for="smbHost">Storage server address</label><input id="smbHost" placeholder="e.g. 192.168.0.100"><p class="wizard-help">The name or IP address of the NAS or computer that stores your destination movies. This can be different from the Plex server.</p>
-<label for="smbShare">Shared folder name</label><input id="smbShare" placeholder="e.g. Movies"><p class="wizard-help">In Windows File Explorer, a network folder such as \\NAS\Movies has server NAS and share Movies. On a NAS, look under Shared Folders.</p>
-<label for="smbFolder">Folder inside the share (optional)</label><input id="smbFolder" placeholder="e.g. Media/Movies"><p class="wizard-help">Leave blank if the share itself is the Plex library folder. Otherwise enter the folder path inside the share.</p>
-<label><input id="smbEmpty" type="checkbox">I confirm this is the correct destination library folder if it has no sample files.</label>
-</details></section>
-<section class="wizard-page" data-smb-step="4" hidden><h3>Verify the connection</h3><p id="smbVerifyText"></p><p>No movie files will be changed during this check.</p></section>
-<section id="storagePanel" class="wizard-page" data-smb-step="5" hidden><h3>Use mounted storage folders</h3><p>This option is only for folders already mounted on the computer running PlexBridge, not on your Plex servers. Select the folder used by each library.</p><div id="storageFields"></div></section><div id="smbLoginPanel" aria-live="polite" style="padding:10px;border:1px solid #626c79;border-radius:8px;margin:10px 0"><strong>Connection status</strong><div id="smbNetworkStatus"></div><div id="smbLoginStatus"></div><div id="smbShareStatus"></div><div id="smbFolderStatus"></div></div><p id="smbStatus" role="status" aria-live="polite"></p><details id="smbPermissionHelp"><summary>How to fix storage permissions</summary><p>Grant access to the username entered in this wizard, or to a dedicated group containing that account. Do not grant Everyone write access.</p><p><strong>Source:</strong> allow listing folders and reading movie and subtitle files. <strong>Destination:</strong> allow reading, creating folders and files, writing, renaming and removing temporary files. Check permissions on existing subfolders too.</p><p><strong>Synology:</strong> open Control Panel → Shared Folder, select the share, and edit its Permissions. Check the folder's permissions in File Station if necessary.</p><p><strong>Windows:</strong> right-click the shared folder → Properties → Sharing → Advanced Sharing → Permissions. Also check the Security tab for filesystem permissions.</p><p>For other NAS devices, look for Shared Folders, Users or Access Permissions in the administration interface. If you do not administer the storage, ask its administrator to grant the required access. Return here and retry after making changes.</p></details>
-<p class="wizard-help" id="smbSubtitleHelp">Movie transfers use Plex-exposed external SRT subtitles by default. Connecting source storage is optional and can locate additional adjacent SRT files. Photo XMP support is planned.</p>
-<div class="wizard-actions"><button type="button" onclick="closeSmbWizard()">Cancel</button><button type="button" id="smbBack">Back</button><button class="primary-action" type="submit" id="smbConnect">Continue</button></div>
-<button type="button" class="secondary-action" id="smbSkipSource" hidden>Use Plex subtitles instead</button><button type="button" class="secondary-action" id="smbMounted" onclick="requestStorage(true)">Use folders mounted on the PlexBridge computer (advanced)</button>
+<h3 id="smbFindTitle">Choose the folder</h3><p id="smbFindHelp"></p>
+<div id="smbMatches" hidden><label for="smbMapping">Matching shared folder</label><select id="smbMapping"></select><p class="wizard-help">These folders matched known files reported by Plex. Choose the one that contains this library.</p></div>
+<button type="button" id="smbManualToggle" class="secondary-action" hidden>Enter a different shared folder</button>
+<div id="smbManualFields" hidden>
+<label for="smbHost">Storage address</label><input id="smbHost" readonly><p class="wizard-help">Use Back to change the address or sign-in details.</p>
+<label for="smbShare">Shared folder name</label><input id="smbShare" placeholder="e.g. Movies"><p class="wizard-help">For a network path like NAS/Movies, the shared folder is Movies.</p>
+<label for="smbFolder">Subfolder (optional)</label><input id="smbFolder" placeholder="e.g. Media/Movies"><p class="wizard-help">Leave blank if the shared folder itself is the selected library.</p>
+<label id="smbEmptyLabel"><input id="smbEmpty" type="checkbox"> My destination library is empty. I confirm that this is its correct folder.</label>
+</div>
+</section>
+<section class="wizard-page" data-smb-step="4" hidden><h3>Testing your connection</h3><p id="smbVerifyText"></p><p>No existing media files will be changed.</p></section>
+<section id="storagePanel" class="wizard-page" data-smb-step="5" hidden><h3>Choose folders on the PlexBridge computer</h3><p id="smbMountedHelp"></p><div id="storageFields"></div></section>
+<div id="smbLoginPanel" class="wizard-details" hidden><details><summary>Connection details</summary><div id="smbNetworkStatus"></div><div id="smbLoginStatus"></div><div id="smbShareStatus"></div><div id="smbFolderStatus"></div></details></div>
+<details id="smbPermissionHelp" class="wizard-details" hidden><summary>Need help with folder permissions?</summary><p>Grant access to the username entered in this wizard, or to a dedicated group containing that account. Do not grant Everyone write access.</p><p><strong>Source:</strong> allow listing folders and reading movie and subtitle files. <strong>Destination:</strong> allow reading, creating folders and files, writing, renaming and removing temporary files. Check permissions on existing subfolders too.</p><p><strong>Synology:</strong> open Control Panel → Shared Folder, select the share, and edit its Permissions. Check the folder's permissions in File Station if necessary.</p><p><strong>Windows:</strong> right-click the shared folder → Properties → Sharing → Advanced Sharing → Permissions. Check filesystem permissions too.</p><p>For other devices, ask the storage administrator to grant the required access, then retry.</p></details>
+<div class="wizard-footer"><div id="smbBusyIndicator" hidden><span class="discovery-spinner" aria-hidden="true"></span><span>Working…</span></div><p id="smbStatus" role="status" aria-live="polite"></p>
+<button type="button" id="smbSkipSource" hidden>Continue without connecting original storage</button>
+<div class="wizard-actions"><button type="button" onclick="closeSmbWizard()">Cancel</button><div><button type="button" id="smbBack">Back</button><button class="primary-action" type="submit" id="smbConnect">Find my shared folder</button></div></div><p class="wizard-help" id="smbFooterHelp">Nothing is copied until you review and start the transfer.</p></div>
 </form></dialog><dialog id="movieInfoDialog" aria-labelledby="movieInfoTitle">
 <div class="media-modal-heading"><h2 id="movieInfoTitle">Movie details</h2><button type="button" class="media-close-button" aria-label="Close movie details" onclick="$('movieInfoDialog').close()">×</button></div>
 <p id="movieInfoState" role="status" aria-live="polite"></p>
@@ -350,7 +393,7 @@ details[open]>summary{margin-bottom:10px}
 <label for="inlineTransferTotalBar">Overall work processed</label><progress id="inlineTransferTotalBar" max="100" value="0"></progress><p id="inlineTransferTotalText"></p>
 <p id="inlineTransferRate"></p><p id="inlineTransferCounts"></p><p id="inlineTransferSubs"></p><p id="inlineTransferScan"></p><p id="inlineTransferMetadata" hidden></p>
 <button type="button" onclick="showTransferMonitor(inlineTransferId)">View transfer details</button>
-</div><pre id="log"></pre><div class="review-actions" id="reviewActions" hidden><button type="button" onclick="cancelPreview()">Change selection</button><button class="primary-action" id="execute" disabled onclick="run()">Start copying</button></div></section><button id="backToTop" type="button" hidden title="Back to top" aria-label="Back to top"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5m-7 7 7-7 7 7"/></svg></button>
+</div><pre id="log"></pre><div class="review-actions" id="reviewActions" hidden><button type="button" onclick="cancelPreview()">Change selection</button><button class="primary-action" id="execute" disabled onclick="run()">Start copying</button></div></section><div id="floatingActions" aria-label="Quick actions"><button id="floatingReview" type="button" class="primary-action" hidden disabled onclick="preview()">Review files to copy</button><button id="backToTop" type="button" hidden title="Back to top" aria-label="Back to top"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5m-7 7 7-7 7 7"/></svg></button></div>
 <script>
 const csrf={{csrf|tojson}}, $=id=>document.getElementById(id);let servers={},data=null,chosen=new Set(),visible=[],job=null,updateBusy=false;async function api(path,body){let r=await fetch(path,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-CSRF':csrf},body:JSON.stringify(body)});let x=await r.json();if(r.status===401&&accountId){resetSession('Plex session expired. Please sign in again.');}if(!r.ok)throw Error(x.error||r.status);return x}async function checkForUpdate(){
  if(updateBusy||comparisonBusy||transferBusy||remoteTransferBusy||refreshingLibraries||previewBusy||swapBusy)return;
@@ -647,29 +690,31 @@ async function requestStorage(fromWizard=false){
  mountedFromWizard=fromWizard;mountedReturnStep=smbStep===5?1:smbStep;
  const epoch=smbWizardEpoch;
  storageContext={ctx,epoch,saved:fromWizard?mountedSelection():[],continuePreview:fromWizard&&smbPurpose==='preview',returnDiagnostic:fromWizard&&smbPurpose==='diagnostic'};
+ $('smbMountedHelp').textContent=fromWizard?'Choose folders already accessible from this computer. If the folders are not mounted here, use Back to connect directly to a shared folder instead.':'Exact file comparisons require both libraries to be mounted here. '+($('mediaType').value==='photo'?'Mount both photo folders first.':'If you do not have mounts, cancel and turn off Verify files byte for byte under advanced comparison settings.');
  $('storageFields').replaceChildren();smbWorking=true;smbWizardPage(5);
  $('smbStatus').textContent='Looking for folders mounted on the PlexBridge computer…';
  const missing=[];
  try{
   for(const c of ctx){
-   const box=document.createElement('div'),label=document.createElement('label'),input=document.createElement('input'),select=document.createElement('select');
+   const box=document.createElement('div'),label=document.createElement('label'),input=document.createElement('input'),select=document.createElement('select'),help=document.createElement('p');
    label.textContent=(c.k==='a'?'Copy from: ':'Copy to: ')+serverName(c.k)+' — '+c.library;
-   label.htmlFor='root_'+c.k;input.placeholder='Enter a folder path';input.id='root_'+c.k;
+   label.htmlFor='root_'+c.k;input.placeholder='e.g. /mnt/movies';input.id='root_'+c.k;
    input.setAttribute('aria-label',label.textContent+' folder path');
    select.setAttribute('aria-label',label.textContent+' detected folders');
-   box.append(label,select,input);$('storageFields').append(box);
+   help.className='wizard-help';help.textContent='Looking for existing folder connections…';box.append(label,select,input,help);$('storageFields').append(box);
    opt(select,'','Select a detected folder');select.onchange=()=>input.value=select.value;
    const result=await api('/storage/detect',{resource:c.resource,library:c.library});
    if(epoch!==smbWizardEpoch||!$('smbDialog').open)return;
    c.prefix=result.prefix;
    result.candidates.forEach(v=>opt(select,v.path,v.path+' ('+v.type+')'));
    if(result.candidates.length===1){select.value=result.candidates[0].path;input.value=select.value;}
+   select.hidden=!result.candidates.length;help.textContent=result.candidates.length?'Select a detected folder above, or enter its path on this computer.':'No matching connected folder found. Enter its local path only if you have already mounted it.';
    if(!result.candidates.length)missing.push(c.k==='a'?'Copy from':'Copy to');
   }
   $('smbStatus').textContent=missing.length?'No matching mounted folders found for '+missing.join(' and ')+'. '+(fromWizard?'If your storage is not mounted on the PlexBridge computer, select Back and connect to network storage instead.':'Mounted storage is required for byte-for-byte comparison. Close this window to change your comparison settings.')+' If a folder is mounted but not detected, enter its path manually.':'Choose the correct folder for each library.';
  }catch(e){if(epoch===smbWizardEpoch)$('smbStatus').textContent='Could not find folders: '+e.message;}
  finally{
-  if(epoch===smbWizardEpoch&&$('smbDialog').open){smbWorking=false;smbWizardPage(5);$('root_a')?.focus();}
+  if(epoch===smbWizardEpoch&&$('smbDialog').open){smbWorking=false;smbWizardPage(5);const field=['root_a','root_b'].map($).find(el=>el&&!el.value.trim());field?.focus();}
  }
 }
 async function configureStorage(){
@@ -701,7 +746,7 @@ function storageReady(){return servers.a?.storage&&servers.b?.storage;}
 const smbConnections=new Set(),smbSourceConnections=new Set(),smbSubtitleSkips=new Set();
 let smbSide='b',smbPurpose='preview';
 function smbSelectionKey(){return JSON.stringify([servers.a?.id,$('al').value,servers.b?.id,$('bl').value]);}
-let smbMappings=[],smbDialogPlan=null,smbStep=1,smbWizardEpoch=0,smbWorking=false;
+let smbMappings=[],smbDialogPlan=null,smbStep=1,smbWizardEpoch=0,smbWorking=false,smbManualMode=false;
 const smbVerifiedHosts=new Map();
 function smbHostKey(){return JSON.stringify([resourceSelections[smbSide],$(smbSide+'l').value]);}
 function smbStage(id,message){$(id).textContent=message;}
@@ -727,30 +772,66 @@ async function testSmbSignIn(){
  }catch(e){if(smbWizardCurrent(epoch,plan)){$('smbStatus').textContent=e.message;smbStage('smbLoginStatus','SMB sign-in: could not verify');}}
  finally{if(smbWizardCurrent(epoch,plan)){smbWorking=false;smbWizardPage(2);}}
 }
+function smbRouteStatus(){
+ const mounted=storageReady(),key=smbSelectionKey(),movies=$('mediaType').value==='movie';
+ $('smbRouteSource').textContent=serverName('a')+' — '+$('al').value;
+ $('smbRouteDestination').textContent=serverName('b')+' — '+$('bl').value;
+ $('smbSourceState').textContent=mounted||smbSourceConnections.has(key)?'Folder connected':smbSide==='a'?'Connecting original folder':movies?'Read through Plex · extra subtitles optional':'Read through Plex';
+ $('smbDestinationState').textContent=mounted||smbConnections.has(key)?'Folder connected':'Folder connection required';
+}
+function smbFolderMode(manual){
+ smbManualMode=manual;
+ $('smbManualFields').hidden=!manual;
+ $('smbMatches').hidden=manual||!smbMappings.length;
+ $('smbManualToggle').hidden=!smbMappings.length;
+ $('smbManualToggle').textContent=manual?'Use the detected folder instead':'Enter a different shared folder';
+ $('smbEmptyLabel').hidden=smbSide!=='b'||!!data?.rows?.some(r=>r.b?.files?.some(f=>f.size!=null));
+ if(!manual)$('smbEmpty').checked=false;
+}
+function smbConfirmHost(){
+ const host=$('smbDiscoveryHost').value.trim();
+ if(!host){$('smbStatus').textContent='Enter the address of the NAS or computer that stores this library.';$('smbDiscoveryHost').focus();return null;}
+ if($('smbHost').value!==host){$('smbShare').value='';$('smbFolder').value='';$('smbEmpty').checked=false;}
+ $('smbHost').value=host;return host;
+}
+function smbManualFolder(){
+ if(smbWorking||!data?.id||!smbWizardCurrent(smbWizardEpoch,data.id)||smbStep!==2)return;
+ if(!smbConfirmHost())return;
+ smbMappings=[];smbFolderMode(true);
+ $('smbFindHelp').textContent='Enter the shared folder and optional subfolder. PlexBridge will check it before you can copy anything.';
+ $('smbStatus').textContent='';
+ smbWizardPage(3);$('smbShare').focus();
+}
 function smbWizardPage(step){
+ const changed=smbStep!==step;
  smbStep=step;
  document.querySelectorAll('[data-smb-step]').forEach(el=>{el.hidden=Number(el.dataset.smbStep)!==step;});
  for(let n=1;n<=4;n++){
-  const el=$('smbStep'+n);el.classList.toggle('current',n===step);
+  const el=$('smbStep'+n);el.classList.toggle('current',n===step);el.classList.toggle('done',step<=4&&n<step);
   if(n===step)el.setAttribute('aria-current','step');else el.removeAttribute('aria-current');
  }
  const mounted=step===5;
- for(const id of ['smbProgress','smbLoginPanel','smbPermissionHelp','smbSubtitleHelp','smbMounted'])$(id).hidden=mounted;
- $('smbSkipSource').hidden=mounted||smbSide!=='a';
- $('smbBack').hidden=mounted&&!mountedFromWizard;
- $('smbBack').disabled=smbWorking||step===1;
+ $('smbProgress').hidden=mounted;
+ for(const id of ['smbLoginPanel','smbPermissionHelp'])$(id).hidden=mounted||step===1;
+ $('smbSkipSource').hidden=mounted||smbSide!=='a'||step===4;
+ $('smbBack').hidden=step===1||mounted&&!mountedFromWizard;
+ $('smbBack').disabled=smbWorking;
+ const next=smbPurpose==='diagnostic'?'check destination':'review files';
+ $('smbConnect').hidden=step===1;
  $('smbConnect').disabled=smbWorking||step===4;
- $('smbConnect').textContent=mounted?(smbWorking?'Please wait…':mountedFromWizard?'Connect and review files':'Connect and compare'):step===1?'Connect to network storage':step===2?'Find my media folder':step===3?'Connect and review files':'Checking connection…';
- $('smbMounted').disabled=smbWorking;$('smbSkipSource').disabled=smbWorking;$('smbTestLogin').disabled=smbWorking;
+ $('smbNetwork').disabled=smbWorking;
+ $('smbConnect').textContent=smbWorking?'Please wait…':mounted?(mountedFromWizard?'Connect and '+next:'Connect and compare'):step===1?'Find my shared folder':step===2?'Find matching folder':step===3?'Test & '+next:'Testing connection…';
+ $('smbBusyIndicator').hidden=!smbWorking;
+ $('smbFooterHelp').hidden=step===4;
+ for(const id of ['smbMounted','smbSkipSource','smbTestLogin','smbManualDirect','smbManualToggle','smbDiscoveryHost','smbHostChoice','smbUser','smbPassword','smbMapping','smbShare','smbFolder','smbEmpty'])$(id).disabled=smbWorking;
+ if(changed)$('smbDialog').scrollTop=0;
  if(step===2&&!smbWorking){
   const epoch=smbWizardEpoch;
   requestAnimationFrame(()=>{
    if(epoch!==smbWizardEpoch||!$('smbDialog').open||smbStep!==2||smbWorking)return;
    const field=$('smbDiscoveryHost').value.trim()?($('smbUser').value.trim()?$('smbPassword'):$('smbUser')):$('smbDiscoveryHost');
-   // Keep an actively edited credential field focused.
    if(document.activeElement===$('smbUser')||document.activeElement===$('smbPassword'))return;
-   field.focus();
-   field.scrollIntoView({block:'nearest',inline:'nearest'});
+   field.focus();field.scrollIntoView({block:'nearest',inline:'nearest'});
   });
  }
 }
@@ -758,15 +839,19 @@ function closeSmbWizard(){smbWizardEpoch++;smbDialogPlan=null;storageContext=nul
 function openSmbDialog(side='b',purpose='preview'){
  smbSide=side;smbPurpose=purpose;
  smbWizardEpoch++;smbWorking=false;storageContext=null;mountedFromWizard=false;
- $('smbForm').reset();resetSmbStages();$('smbHostChoice').replaceChildren();$('smbStatus').textContent='';$('smbDestination').textContent=(side==='a'?'Source: ':'Destination: ')+serverName(side)+' — '+$(side+'l').value;
- $('smbRoleHelp').textContent=side==='a'?'Connect your source share with read access so PlexBridge can find external subtitle files.':'Connect your destination share so PlexBridge can check selected files before copying.';
- $('smbAccessHelp').textContent=side==='a'?'The account only needs read access.':'The account needs permission to create files in the destination folder.';
- $('smbFindTitle').textContent='Find the '+(side==='a'?'source':'destination')+' movie folder';
- $('smbVerifyText').textContent=side==='a'?'PlexBridge checks the folder against known movies and verifies read access. No write test is performed on the source.':'PlexBridge checks the folder against existing movie files and tests write access with a temporary file.';
- $('smbSkipSource').hidden=side!=='a';
- $('smbAdvanced').open=false;$('smbPermissionHelp').open=false;$('smbMatches').hidden=true;smbMappings=[];smbDialogPlan=data?.id;
- $('smbFindHelp').textContent='PlexBridge will try to find the destination folder automatically.';
- smbWizardPage(1);$('smbDialog').showModal();
+ $('smbForm').reset();resetSmbStages();$('smbHostChoice').replaceChildren();$('smbDetectedAddresses').hidden=true;$('smbStatus').textContent='';
+ $('smbTitle').textContent=side==='a'?'Connect original storage (optional)':'Connect destination storage';
+ $('smbDestination').textContent='Connecting '+serverName(side)+' — '+$(side+'l').value;
+ smbRouteStatus();
+ $('smbRoleHelp').textContent=side==='a'?'Connect the original folder only if you want PlexBridge to find additional subtitle files next to your movies.':'PlexBridge needs access to the destination folder to check for existing files and save your copies.';
+ $('smbSubtitleHelp').hidden=side==='a'||$('mediaType').value!=='movie';
+ $('smbSignInTitle').textContent='Sign in to '+serverName(side)+' storage';
+ $('smbAccessHelp').textContent=side==='a'?'You only need read access.':'You need permission to create files in the shared folder.';
+ $('smbFindTitle').textContent='Choose the '+(side==='a'?'original':'destination')+' folder';
+ $('smbVerifyText').textContent=side==='a'?'PlexBridge checks the folder against known media and verifies read access. No write test is performed on the source.':'PlexBridge checks the folder against known media and tests write access with a temporary file.';
+ $('smbPermissionHelp').open=false;$('smbLoginHelp').open=false;smbMappings=[];smbFolderMode(false);smbDialogPlan=data?.id;
+ $('smbFindHelp').textContent='PlexBridge will try to find the matching library folder automatically.';
+ smbWizardPage(1);$('smbDialog').showModal();$('smbNetwork').focus();
 }
 $('smbDialog').addEventListener('cancel',e=>{e.preventDefault();closeSmbWizard();});
 $('smbDialog').addEventListener('close',()=>{if(!$('smbDialog').open){smbWizardEpoch++;$('smbPassword').value='';smbMappings=[];smbDialogPlan=null;smbWorking=false;storageContext=null;}});
@@ -788,7 +873,13 @@ async function connectSmbMapping(mapping,plan,key,epoch){
  else preview();
 }
 $('smbBack').addEventListener('click',()=>{if(!smbWorking){$('smbStatus').textContent='';if(smbStep===5){storageContext=null;smbWizardPage(mountedReturnStep);}else smbWizardPage(Math.max(1,smbStep-1));}});
-$('smbAdvanced').addEventListener('toggle',()=>{if($('smbAdvanced').open)$('smbManual').checked=true;});
+$('smbManualToggle').addEventListener('click',()=>{
+ if(smbWorking)return;
+ smbFolderMode(!smbManualMode);$('smbStatus').textContent='';
+ $('smbFindHelp').textContent=smbManualMode?'Enter the shared folder name and optional subfolder. PlexBridge will check it before continuing.':'Confirm the matching folder for this Plex library.';
+ (smbManualMode?$('smbShare'):$('smbMapping')).focus();
+});
+$('smbManualDirect').addEventListener('click',smbManualFolder);
 async function smbSubmit(){
  if(smbStep===5){await configureStorage();return;}
  if(!data||smbWorking||smbDialogPlan!==data.id)return;
@@ -801,9 +892,10 @@ async function smbSubmit(){
    const hosts=result.hosts||[],reachable=hosts.filter(h=>h.reachable),remembered=smbVerifiedHosts.get(smbHostKey());
    $('smbHostChoice').replaceChildren();opt($('smbHostChoice'),'','Enter another address');
    for(const h of [...reachable,...hosts.filter(h=>!h.reachable)])opt($('smbHostChoice'),h.address,h.address+(h.reachable?' — reachable':' — not reachable'));
-   const chosen=remembered||reachable[0]?.address||'';
-   $('smbDiscoveryHost').value=chosen;$('smbHostChoice').value=hosts.some(h=>h.address===chosen)?chosen:'';
-   $('smbStatus').textContent=reachable.length?'Confirm the correct storage address before continuing.':'No advertised address responded to SMB. Enter the address you use to access the share.';
+   const address=remembered||$('smbDiscoveryHost').value.trim()||reachable[0]?.address||'';
+   $('smbDiscoveryHost').value=address;$('smbHostChoice').value=hosts.some(h=>h.address===address)?address:'';
+   $('smbDetectedAddresses').hidden=hosts.length<2;
+   $('smbStatus').textContent=address?'Confirm the storage address, then enter its username and password.':'No shared-folder address was found automatically. Enter the name or IP address of your storage computer.';
   }catch(e){if(smbWizardCurrent(epoch,plan))$('smbStatus').textContent='Address detection failed. Enter the known storage address manually.';}
   finally{if(smbWizardCurrent(epoch,plan)){smbWorking=false;smbWizardPage(2);}}
   return;
@@ -813,9 +905,10 @@ async function smbSubmit(){
  try{
   if(from===3){
    let mapping;
-   if($('smbManual').checked){
+   if(smbManualMode){
     const host=$('smbHost').value.trim(),share=$('smbShare').value.trim();
-    if(!host||!share)throw Error('Enter the storage server address and shared folder name, or go back to retry automatic discovery.');
+    if(!host||!share)throw Error('Enter the shared folder name, or go back to change the storage address.');
+    if(smbSide==='b'&&!$('smbEmptyLabel').hidden&&!$('smbEmpty').checked)throw Error('Confirm that this is the correct folder for your empty destination library.');
     mapping={host,share,folder:$('smbFolder').value.trim()};
    }else{
     mapping=smbMappings[Number($('smbMapping').value)];
@@ -823,11 +916,11 @@ async function smbSubmit(){
    }
    await connectSmbMapping(mapping,plan,key,epoch);return;
   }
-  const host=$('smbDiscoveryHost').value.trim();if(!host)throw Error('Enter or select the storage server address first.');
-  $('smbHost').value=host;
-  smbWizardPage(3);$('smbMatches').hidden=true;$('smbAdvanced').open=false;$('smbManual').checked=false;
+  const host=smbConfirmHost();if(!host)return;
+  // Keep the sign-in screen in view until the folder search returns.
+  smbMappings=[];smbFolderMode(false);
   resetSmbStages();smbStage('smbLoginStatus','SMB sign-in: checking…');
-  $('smbStatus').textContent='Searching for your '+(smbSide==='a'?'source':'destination')+' movie folder…';
+  $('smbStatus').textContent='Finding the matching '+(smbSide==='a'?'original':'destination')+' folder…';
   const result=await api('/storage/smb/discover',{id:plan,side:smbSide,host,...smbCredentials()});
   if(!smbWizardCurrent(epoch,plan))return;
   $('smbHost').value=result.host||'';
@@ -837,25 +930,33 @@ async function smbSubmit(){
   smbStage('smbLoginStatus','SMB sign-in: '+(login==='accepted'?'session established':login==='rejected'?'credentials rejected':login||'not verified'));
   smbStage('smbShareStatus','Share access: '+(result.stages?.share==='accessible'?'at least one candidate folder accessible':login==='accepted'?'no candidate folder verified':'not verified'));
   smbStage('smbFolderStatus','Library folder: '+(smbMappings.length?'matching folder found':'no matching folder verified'));
+  if(login==='rejected'||login==='unverified'){
+   $('smbStatus').textContent=login==='rejected'?'The storage username or password was rejected. Check both fields and try again.':'Could not verify storage sign-in. Check the address and credentials, then try again. '+(result.reason||'');
+   return;
+  }
+  smbWizardPage(3);
   if(smbMappings.length){
    $('smbMapping').replaceChildren();smbMappings.forEach((m,i)=>opt($('smbMapping'),String(i),m.host+'/'+m.share+(m.folder?'/'+m.folder:'')));
-   $('smbMatches').hidden=false;$('smbStatus').textContent=smbMappings.length===1?'One matching folder found. Confirm it to continue.':'Several matching folders found. Choose the correct destination.';
+   smbFolderMode(false);
+   $('smbFindHelp').textContent=smbMappings.length===1?'Found a folder matching this Plex library. Confirm the folder to continue.':'Several folders matched. Choose the folder where this Plex library is stored.';
+   $('smbStatus').textContent='';
   }else{
    $('smbStatus').textContent=result.reason||'No matching folder was found.';if(/access denied|permission/i.test(result.reason||''))$('smbPermissionHelp').open=true;
-   $('smbFindHelp').textContent='Automatic discovery could not find a matching folder. Go back to check your credentials, or enter the storage details below.';
-   $('smbAdvanced').open=true;$('smbManual').checked=true;
+   $('smbFindHelp').textContent='No folder was matched automatically. Enter the shared folder name below, or go back to check the sign-in details.';
+   smbFolderMode(true);
   }
  }catch(e){
-  if(smbWizardCurrent(epoch,plan)){$('smbStatus').textContent=e.message;if(/access denied|permission/i.test(e.message))$('smbPermissionHelp').open=true;smbWizardPage(from===2?2:3);}
+  if(smbWizardCurrent(epoch,plan)){$('smbStatus').textContent=e.message;if(/access denied|permission/i.test(e.message))$('smbPermissionHelp').open=true;smbWizardPage(from===2||/sign-in rejected|credentials rejected|logon failure/i.test(e.message)?2:3);}
  }finally{
-  if(smbWizardCurrent(epoch,plan)){smbWorking=false;smbWizardPage(smbStep===4?3:smbStep);}
+  if(smbWizardCurrent(epoch,plan)){smbWorking=false;smbWizardPage(smbStep===4?3:smbStep);if(smbStep===3)(smbManualMode?$('smbShare'):$('smbMapping')).focus();}
  }
 }
-$('smbHostChoice').addEventListener('change',()=>{$('smbDiscoveryHost').value=$('smbHostChoice').value;resetSmbStages();});
+$('smbHostChoice').addEventListener('change',()=>{$('smbDiscoveryHost').value=$('smbHostChoice').value;resetSmbStages();if(!$('smbDiscoveryHost').value)$('smbDiscoveryHost').focus();});
+$('smbDiscoveryHost').addEventListener('input',()=>{const host=$('smbDiscoveryHost').value.trim();$('smbHostChoice').value=[...$('smbHostChoice').options].some(o=>o.value===host)?host:'';});
 for(const id of ['smbDiscoveryHost','smbUser','smbPassword','smbHost','smbShare','smbFolder'])$(id).addEventListener('input',resetSmbStages);
 $('smbTestLogin').addEventListener('click',testSmbSignIn);
 $('smbForm').addEventListener('submit',e=>{e.preventDefault();smbSubmit();});
-$('smbSkipSource').addEventListener('click',()=>{if(!smbWorking&&smbSide==='a'&&confirm('Continue using Plex-exposed subtitles? Other external files may not be accessible.')){smbSubtitleSkips.add(smbSelectionKey());closeSmbWizard();preview();}});
+$('smbSkipSource').addEventListener('click',()=>{if(!smbWorking&&smbSide==='a'&&confirm('Continue without connecting the original shared folder? PlexBridge will still copy subtitles available through Plex, but may not find every additional subtitle file.')){smbSubtitleSkips.add(smbSelectionKey());closeSmbWizard();preview();}});
 const filePicks=new Map();
 let rowMetadataFeedback=null;
 let savedComparisonError='', comparisonStatus=null, comparisonTimer=null, comparisonBusy=false, transferBusy=false, swapBusy=false, remoteTransferBusy=false, previewBusy=false, previewSignature=null;
@@ -883,6 +984,14 @@ function updateSavedComparisonNotice(){
  button.disabled=busy||!readyToCompare();
 }
 function metadataActionBusy(){return updateBusy||comparisonBusy||transferBusy||swapBusy||remoteTransferBusy||refreshingLibraries||previewBusy||!data?.id;}
+function updateFloatingReview(){
+ const button=$('floatingReview'),inline=$('transferPreviewButton');
+ button.disabled=inline.disabled;
+ button.textContent='Review files to copy'+(chosen.size?' ('+chosen.size.toLocaleString()+')':'');
+ const rect=inline.getBoundingClientRect?.();
+ const offscreen=rect&&(rect.bottom<=0||rect.top>=window.innerHeight);
+ button.hidden=!data?.id||!chosen.size||inline.hidden||$('backToTop').hidden||!offscreen;
+}
 function updateSelectionActions(){
  updateSavedComparisonNotice();
  const busy=metadataActionBusy();
@@ -893,7 +1002,7 @@ function updateSelectionActions(){
  $('selectionCount').textContent=chosen.size?chosen.size.toLocaleString()+' selected'+(outside?' ('+outside.toLocaleString()+' outside this filter)':''):'No items selected';
  $('selectAllButton').disabled=busy||!filtered.some(({r,i})=>!chosen.has(i)&&defaultFiles(r).length>0);
  $('clearSelectionButton').disabled=busy||!chosen.size;
- $('transferPreviewButton').disabled=busy||!chosen.size;
+ $('transferPreviewButton').disabled=busy||!chosen.size;updateFloatingReview();
  $('metadataSyncButton').disabled=busy||!matched;
  $('collectionButton').disabled=busy||!chosen.size;
  $('liveDiagnosticButton').disabled=busy||chosen.size!==1||![...chosen].every(i=>data?.rows[i]?.a?.kind==='movie'&&data.rows[i].a.files.length===1);
@@ -1566,7 +1675,7 @@ $('mediaModal').addEventListener('close',()=>{clearTimeout(controlTimer);$('prev
 function selectVisible(){visible.forEach(i=>{const files=defaultFiles(data.rows[i]);if(files.length){chosen.add(i);filePicks.set(i,new Set(files));}});draw();}
 function connectOptionalSource(){if(!data||!chosen.size){report('Compare the libraries and select items first.');return;}openSmbDialog('a');}
 function preview(){
- if(previewBusy||transferBusy||remoteTransferBusy||comparisonBusy||!data||!chosen.size)return;
+ if(metadataActionBusy()||!chosen.size)return;
  if(!storageReady()&&!smbConnections.has(smbSelectionKey())){openSmbDialog('b');return;}
  const signature=selectionSignature(),plan=data.id;
  previewBusy=true;updateSwapState();
@@ -1818,7 +1927,7 @@ setInterval(async()=>{
 (function initBackToTop(){
  const button=document.getElementById('backToTop');
  const header=document.querySelector('.app-header');
- const update=()=>{button.hidden=header.getBoundingClientRect().bottom>0;};
+ const update=()=>{button.hidden=header.getBoundingClientRect().bottom>0;updateFloatingReview();};
  window.addEventListener('scroll',update,{passive:true});
  window.addEventListener('resize',update,{passive:true});
  if('ResizeObserver' in window)new ResizeObserver(update).observe(header);

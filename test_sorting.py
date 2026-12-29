@@ -39,6 +39,26 @@ const tracks=[{a:{kind:'track',title:'Zebra',artist:'Aaron'}},{a:{kind:'track',t
 assert.deepEqual(tracks.sort(compareSortRows).map(x=>x.i),[1,0]); // track name, not artist
 const videos=[{a:{kind:'video',title:'Zoo'}},{a:{kind:'video',title:'Apple'}}].map((r,i)=>({r,i}));
 assert.deepEqual(videos.sort(compareSortRows).map(x=>x.i),[1,0]);
+// Leading "The" is ignored for movies, including destination-only entries.
+// It is not removed from the title shown in the results.
+const articles=[
+ {a:item('Zorro','2020-01-01',10)},
+ {a:item('The Matrix','2020-01-01',10)},
+ {b:item('THE Avengers','2020-01-01',10)},
+ {a:item('Theodore','2020-01-01',10)},
+ {a:item('Batman','2020-01-01',10)},
+ {a:item('The','2020-01-01',10)}
+].map((r,i)=>({r,i}));
+assert.deepEqual([...articles].sort(compareSortRows).map(x=>x.i),[2,4,1,5,3,0]);
+assert.equal(movieTitle(articles[1].r),'The Matrix (2000)');
+assert.equal(sortValue(articles[3].r,3,'title'),'Theodore');
+assert.equal(sortValue(articles[5].r,5,'title'),'The');
+sortBy('title');
+assert.deepEqual([...articles].sort(compareSortRows).map(x=>x.i),[0,3,5,1,4,2]);
+sortBy('addedA');
+assert.deepEqual([...articles].sort(compareSortRows).map(x=>x.i),[4,1,5,3,0,2]);
+assert.equal(sortValue({a:{kind:'track',title:'The Song'}},0,'title'),'The Song');
+
 
 """
         result=subprocess.run(['node','-e',script],capture_output=True,text=True,timeout=10)

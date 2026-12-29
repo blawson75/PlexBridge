@@ -1167,7 +1167,10 @@ function statusText(r){
 function movieTitle(r){const m=r.a||r.b;return m.kind==='photo'?m.title+(m.date_taken?' ('+m.date_taken+')':''):m.kind==='track'?[m.title,m.artist,m.album].filter(Boolean).join(' — ')+(m.disc||m.track?' (Disc '+(m.disc||'?')+', Track '+(m.track||'?')+')':''):m.title+' ('+(m.year??'?')+')';}
 function sortValue(r,i,column=sortColumn){
  if(column==='selected')return Number(chosen.has(i));
- if(column==='title')return (r.a||r.b).title;
+ if(column==='title'){
+  const m=r.a||r.b;
+  return m.kind==='movie'?m.title.replace(/^\s*the\s+(?=\S)/i,''):m.title;
+ }
  if(column==='status')return statusText(r);
  if(column==='addedA'||column==='addedB'){
   const date=r[column==='addedA'?'a':'b']?.added;

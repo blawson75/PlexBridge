@@ -31,6 +31,7 @@ def database():
     try:
         db.execute('CREATE TABLE IF NOT EXISTS movie_cache (account TEXT, scope TEXT, key TEXT, fingerprint TEXT, updated REAL, payload TEXT, PRIMARY KEY(account,scope,key))')
         db.execute('CREATE TABLE IF NOT EXISTS snapshot (account TEXT PRIMARY KEY, updated REAL, payload TEXT)')
+        db.execute('CREATE TABLE IF NOT EXISTS match_decision (account TEXT, scope TEXT, pair TEXT, decision TEXT, PRIMARY KEY(account,scope,pair))')
         with db:
             yield db
     finally:
@@ -62,3 +63,13 @@ def load_snapshot(account):
     with database() as db:
         row=db.execute('SELECT updated,payload FROM snapshot WHERE account=? AND updated>=?',(account,time.time()-SNAPSHOT_TTL)).fetchone()
         return dict(json.loads(row[1]), saved_at=row[0]) if row else None
+
+
+def load_match_decisions(account, scope):
+    with database() as db:
+        return dict(db.execute('SELECT pair,decision FROM match_decision WHERE account=? AND scope=?',(account,scope)))
+
+def save_match_decision(account, scope, pair, decision):
+    if decision not in ('separate','confirm'): raise ValueError('Invalid match decision')
+    with database() as db:
+        db.execute('INSERT OR REPLACE INTO match_decision VALUES (?,?,?,?)',(account,scope,pair,decision))

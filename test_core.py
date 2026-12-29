@@ -5,7 +5,7 @@ app=SimpleNamespace(logger=logging.getLogger('test'))
 from pathlib import Path
 # Extract dependency-free functions so core tests can run before Flask installation.
 source=ast.parse(Path(__file__).with_name('app.py').read_text())
-exec(compile(ast.Module(body=[n for n in source.body if isinstance(n,ast.FunctionDef) and n.name in ('library_items','comparison_movie_details','digest','mapped','subtitles','copy_verified','movie_file_key','movie_file_match','matches','match_index_keys','normalized_attribute','file_evidence','media_evidence','possible_movie_file','source_candidates','compare','mark_previous_transfers','diagnostic_path','isolated_test_section','diagnostic_fixture','recognized_target_key','destination_parts_by_size')],type_ignores=[]),'core','exec'))
+exec(compile(ast.Module(body=[n for n in source.body if isinstance(n,ast.FunctionDef) and n.name in ('library_items','comparison_movie_details','digest','mapped','subtitles','copy_verified','movie_file_key','movie_file_match','matches','movie_match_reason','movie_filename_words','movie_filename_year','movie_identity_warning','match_index_keys','normalized_attribute','file_evidence','media_evidence','possible_movie_file','source_candidates','compare','mark_previous_transfers','diagnostic_path','isolated_test_section','diagnostic_fixture','recognized_target_key','destination_parts_by_size')],type_ignores=[]),'core','exec'))
 class Core(unittest.TestCase):
  def test_copy_skip_conflict(self):
   with tempfile.TemporaryDirectory() as d:

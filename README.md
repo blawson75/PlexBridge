@@ -223,3 +223,10 @@ media files are copied or verified identical; subtitles are counted separately.
 The bars measure file processing, not Plex scan or metadata completion. You
 can hide the progress dialog and continue to follow the same active transfer
 on the main page, or reopen details using View transfer details.
+
+
+### Reviewing possible incorrect movie matches
+
+The comparison table shows each Plex server's own movie title in its server column and explains the match evidence in the Status column. Plex can assign the same movie identifier to unrelated files. If the comparison detects conflicting descriptive filenames or explicit release years without corroborating file evidence, it flags **Possible incorrect match** instead of offering file or metadata copies. This check uses the existing Plex inventory only; it does not hash or scan every movie. Renames and alternate-language titles may still require human review.
+
+Use **Review possible matches** to find flagged rows. Preview both files or check their movie details before choosing **Same movie** or **Not the same movie**. The first confirms the pair; the second splits the row into separate source and destination movies without modifying Plex. Decisions are stored locally in the account-scoped comparison database, for those servers and libraries and the specific Plex record identities/media paths and sizes. They apply in either transfer direction and expire automatically if a record's identity or media parts change. If a file is incorrectly identified in Plex, correct its match there and refresh the comparison. Use SHA-256 verification for a selected pair when you need proof of identical bytes; different encodes of the same movie need not share a checksum.

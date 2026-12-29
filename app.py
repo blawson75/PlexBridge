@@ -251,6 +251,74 @@ def matches(a,b):
             if set(a['ids'])&set(b['ids']): return True
         elif a['title'].casefold()==b['title'].casefold() and a['year']==b['year']: return True
     return movie_file_match(a,b)
+def movie_match_reason(a,b,tentative=False):
+    if a.get('kind','movie')!='movie' or b.get('kind','movie')!='movie': return None
+    hashes={f['sha256'] for f in a['files'] if f.get('sha256')}
+    if any(f.get('sha256') in hashes for f in b['files'] if f.get('sha256')): return 'Matching file SHA-256'
+    if tentative: return 'Same filename and byte size; Plex identity differs'
+    if a['edition'].casefold()==b['edition'].casefold():
+        if set(a['ids'])&set(b['ids']): return 'Shared Plex movie identifier'
+        if (not a['ids'] or not b['ids']) and a['title'].casefold()==b['title'].casefold() and a['year']==b['year']:
+            return 'Same Plex title and release year'
+    return 'Matching filename, size and title or identifier'
+
+def movie_filename_words(f):
+    # Ignore common release suffixes so encodes of the same title are not
+    # confused with different movies. Use only local Plex inventory strings.
+    stem=Path(str(f.get('filename') or '')).stem.casefold()
+    stem=re.split(r'(?<![a-z0-9])(?:19\d{2}|20\d{2}|480p|720p|1080p|2160p|4k|bluray|brrip|webrip|web[._ -]?dl|x26[45]|h26[45]|hevc)(?![a-z0-9])',stem,maxsplit=1)[0]
+    ignore={'the','and','for','with','from','extended','edition','version','director','cut','theatrical','special','final','unrated','remastered','hd','uhd','dvd','rip'}
+    return {w for w in re.findall(r'[^\W\d_]+',stem) if len(w)>=3 and w not in ignore}
+
+def movie_filename_year(f):
+    stem=Path(str(f.get('filename') or '')).stem.casefold()
+    # Only a trailing year or a year followed by common release tags; don't
+    # interpret a four-digit number at the beginning of a movie title as a year.
+    year=re.search(r'[.(_ -]((?:19|20)\d{2})(?=[)\] ._-]*(?:$|480p|720p|1080p|2160p|4k|hd(?:[. _-]|$)|bluray|brrip|webrip|web[._ -]?dl|x26[45]|h26[45]))',stem)
+    return int(year.group(1)) if year else None
+
+def movie_identity_warning(a,b):
+    if a.get('kind','movie')!='movie' or b.get('kind','movie')!='movie': return None
+    if not a.get('files') or not b.get('files'): return None
+    for f in a['files']:
+        for g in b['files']:
+            if f.get('sha256') and f['sha256']==g.get('sha256'): return None
+            if possible_movie_file(f,g): return None
+    years_a=[movie_filename_year(f) for f in a['files']]
+    years_b=[movie_filename_year(f) for f in b['files']]
+    if all(x and y and x!=y for x in years_a for y in years_b):
+        return 'The filenames contain different release years. Preview both movies before deciding.'
+    words_a=[movie_filename_words(f) for f in a['files']]
+    words_b=[movie_filename_words(f) for f in b['files']]
+    # Require descriptive, completely disjoint names across all available
+    # versions. A rename or alternate language is not proof of different content.
+    if all(len(x)>=2 and len(y)>=2 and not x&y for x in words_a for y in words_b):
+        return 'The media filenames suggest different movie titles. Preview both files before deciding.'
+    # Inconsistent known release years may indicate a wrongly matched remake.
+    if a.get('year') and b.get('year') and a['year']!=b['year'] and all(x and y and not x&y for x in words_a for y in words_b):
+        return 'The release years and media filenames disagree. Review both movies.'
+    return None
+
+def match_scope(q):
+    sides=[(str(SERVERS[q[k]]['connection'].machineIdentifier),str(q[k+'l'])) for k in ('a','b')]
+    return json.dumps(sorted(sides),ensure_ascii=False),sides
+
+def match_pair(sides,a,b):
+    # A corrected Plex match or changed media parts invalidates a prior decision.
+    # Watch state, added date and file checksums do not change movie identity.
+    def identity(side,m):
+        paths=sorted((str(f.get('part_id') or ''),str(f.get('plex_path') or f.get('filename') or ''),str(f.get('size') if f.get('size') is not None else '')) for f in m.get('files',[]))
+        return [side,str(m['key']),sorted(m.get('ids',[])),m.get('title'),m.get('year'),m.get('edition'),paths]
+    value=sorted([identity(sides[0],a),identity(sides[1],b)],key=lambda x:x[0])
+    return hashlib.sha256(json.dumps(value,ensure_ascii=False,separators=(',',':')).encode()).hexdigest()
+
+def match_decider(q,owner):
+    account=LOGIN.stable_account(owner)
+    if not account: return lambda a,b:None
+    scope,sides=match_scope(q)
+    decisions=comparison_store.load_match_decisions(account,scope)
+    return (lambda a,b:decisions.get(match_pair(sides,a,b))) if decisions else (lambda a,b:None)
+
 def normalized_attribute(f,key):
     value=str(f.get(key) or '').strip().casefold()
     if key=='resolution':
@@ -297,7 +365,7 @@ def possible_movie_file(f,g):
 
 def source_candidates(row, exact=False):
     a,b=row.get('a'),row.get('b')
-    if not a: return []
+    if not a or row.get('identity_warning'): return []
     if not b or row['status'] in ('Ambiguous','Unavailable file'): return list(range(len(a['files'])))
     if row.get('identity_unconfirmed') and not exact:
         # Pair only matching filenames and sizes, one-to-one.
@@ -326,18 +394,19 @@ def match_index_keys(item):
         if key: keys.append(key)
     return keys
 
-def compare(a,b,progress=None,check_sidecars=False):
+def compare(a,b,progress=None,check_sidecars=False,decide=None):
     result=[]; used=set()
+    decide=decide or (lambda a,b:None)
     index={}
     for j,y in enumerate(b):
         for key in match_index_keys(y): index.setdefault(key,[]).append(j)
     for i,x in enumerate(a):
         possible=set()
         for key in match_index_keys(x): possible.update(index.get(key,()))
-        candidates=[b[j] for j in sorted(possible) if matches(x,b[j])]
-        tentative=False; details=[]
+        candidates=[b[j] for j in sorted(possible) if decide(x,b[j])!='separate' and matches(x,b[j])]
+        tentative=False; details=[]; warning=None; reason=None; decision=None
         if not candidates and x.get('kind','movie')=='movie':
-            candidates=[b[j] for j in sorted(possible) if b[j].get('kind','movie')=='movie' and
+            candidates=[b[j] for j in sorted(possible) if b[j].get('kind','movie')=='movie' and decide(x,b[j])!='separate' and
                         any(possible_movie_file(f,g) for f in x['files'] for g in b[j]['files'])]
             tentative=bool(candidates)
         if len(candidates)>1: status='Ambiguous'; y=None; used.update(z['key'] for z in candidates)
@@ -345,11 +414,15 @@ def compare(a,b,progress=None,check_sidecars=False):
         else:
             y=candidates[0]; used.add(y['key'])
             status,_,details=media_evidence(x['files'],y['files'])
-            if tentative: status='Needs verification'
+            reason=movie_match_reason(x,y,tentative)
+            decision=decide(x,y)
+            warning=movie_identity_warning(x,y) if decision!='confirm' else None
+            if warning: status='Possible incorrect match'
+            elif tentative: status='Needs verification'
             if status in ('Probable match','Identical'):
                 if check_sidecars and all(f.get('path') for f in x['files']+y['files']) and sorted((p.name[len(Path(f['path']).stem):],p.stat().st_size) for f in x['files'] for p in subtitles(Path(f['path'])))!=sorted((p.name[len(Path(f['path']).stem):],p.stat().st_size) for f in y['files'] for p in subtitles(Path(f['path']))): status='Subtitle differences'
                 elif x['collections']!=y['collections'] or x['summary']!=y['summary'] or x.get('watched')!=y.get('watched') or x.get('added')!=y.get('added'): status='Metadata differs'
-        result.append({'a':x,'b':y,'status':status,'file_differences':details if y else [],'identity_unconfirmed':bool(tentative and y)})
+        result.append({'a':x,'b':y,'status':status,'file_differences':details if y else [],'identity_unconfirmed':bool((tentative or warning) and y),'identity_warning':warning,'match_reason':reason,'match_decision':decision})
         if progress and ((i+1)%25==0 or i+1==len(a)): progress(i+1,len(a))
     result.extend({'a':None,'b':y,'status':'Destination only'} for y in b if y['key'] not in used)
     return result
@@ -657,7 +730,7 @@ def compare_request(q,owner,progress):
                 f['sha256']=digest(Path(f['path']))
     progress('Matching library entries')
     started=time.monotonic()
-    rows=compare(a,b,progress=lambda n,t:progress(f'Matching library entries {n}/{t}'))
+    rows=compare(a,b,progress=lambda n,t:progress(f'Matching library entries {n}/{t}'),decide=match_decider(q,owner))
     app.logger.info('Comparison indexed matching: %d rows in %.2fs',len(rows),time.monotonic()-started)
     if q.get('exact'):
         started=time.monotonic()
@@ -669,9 +742,9 @@ def compare_request(q,owner,progress):
                 for f,p in zip(r['a']['files']+r['b']['files'],af+bf):
                     if not f.get('sha256'): f['sha256']=digest(p)
                 same=sorted(f['sha256'] for f in r['a']['files'])==sorted(f['sha256'] for f in r['b']['files'])
-                if not same: r['status']='Different files'
+                if not same: r['status']='Possible incorrect match' if r.get('identity_warning') else 'Different files'
                 else:
-                    r['identity_unconfirmed']=False
+                    r.update(identity_unconfirmed=False,identity_warning=None,match_reason='Matching file SHA-256')
                     sa=sorted((p.name[len(f.stem):],digest(p)) for f in af for p in subtitles(f)); sb=sorted((p.name[len(f.stem):],digest(p)) for f in bf for p in subtitles(f))
                     r['status']='Subtitle differences' if sa!=sb else ('Metadata differs' if r['a']['collections']!=r['b']['collections'] or r['a']['summary']!=r['b']['summary'] or r['a'].get('watched')!=r['b'].get('watched') or r['a'].get('added')!=r['b'].get('added') else 'Identical')
         app.logger.info('Comparison exact checksum pass: %.2fs',time.monotonic()-started)
@@ -1343,6 +1416,45 @@ def validate_live_test():
     relative_path(f['plex_path'],sl.locations[0])
     return jsonify(ok=True,source_key=source['key'],filename=f['filename'])
 
+@app.post('/compare/match-decision')
+def review_movie_match():
+    plan=request.json['id'];q,rows,src,dst=plan_owned(plan)
+    owner=session['owner'];i=request.json.get('index'); decision=request.json.get('decision')
+    if type(i) is not int or not 0<=i<len(rows) or decision not in ('separate','confirm'): raise ValueError('Invalid movie match decision')
+    account=LOGIN.stable_account(owner)
+    if not account: raise ValueError('Sign in to save movie match decisions')
+    key=(owner,'match-decision')
+    with LOCK:
+        if running_transfer(owner) or running_comparison(owner): raise ValueError('Wait for active operations')
+        COMPARISONS[key]=True
+    try:
+        row=rows[i];a,b=row.get('a'),row.get('b')
+        if not a or not b or a.get('kind','movie')!='movie' or b.get('kind','movie')!='movie': raise ValueError('Select a matched movie row')
+        if decision=='confirm' and not (row.get('identity_warning') and matches(a,b)): raise ValueError('Only a suspected Plex match can be confirmed')
+        scope,sides=match_scope(q)
+        comparison_store.save_match_decision(account,scope,match_pair(sides,a,b),decision)
+        if decision=='separate':
+            source=compare([a],[])[0]
+            source.update(source_candidates=source_candidates(source),match_decision='separate')
+            annotate_subtitles(source)
+            rows[i]=source
+            appended=[]
+            if not any(r.get('b') and r['b']['key']==b['key'] for r in rows):
+                dest=compare([],[b])[0];dest['match_decision']='separate'
+                annotate_subtitles(dest);rows.append(dest);appended.append(dest)
+        else:
+            source=compare([a],[b],decide=lambda x,y:'confirm')[0]
+            source['source_candidates']=source_candidates(source,bool(q.get('exact')))
+            annotate_subtitles(source);rows[i]=source;appended=[]
+        # A reviewed job must be recreated using the updated comparison.
+        with LOCK:
+            for j in JOBS.values():
+                if j.get('plan_id')==plan and j.get('state')=='preview': j['state']='stale'
+        update_saved_comparison(owner,plan,rows)
+        return jsonify(index=i,row=source,appended=appended)
+    finally:
+        with LOCK: COMPARISONS.pop(key,None)
+
 @app.post('/compare/verify')
 def verify_comparison_row():
     q,rows,src,dst=plan_owned(request.json['id'])
@@ -1351,6 +1463,8 @@ def verify_comparison_row():
     if type(i) is not int or not 0<=i<len(rows): raise ValueError('Invalid comparison row')
     row=rows[i]
     if not row['a'] or not row['b']: raise ValueError('Select a matched row')
+    decide=match_decider(q,owner)
+    if decide(row['a'],row['b'])=='separate': raise ValueError('This match was separated. Refresh comparison.')
     key=(owner,'verify')
     with LOCK:
         if running_transfer(owner) or any(k[0]==owner for k in COMPARISONS): raise ValueError('Wait for active operations')
@@ -1368,7 +1482,7 @@ def verify_comparison_row():
                 if count!=f['size']: raise ValueError('Original file size changed; compare again')
                 f['sha256']=h.hexdigest()
             fresh.append(item)
-        updated=compare([fresh[0]],[fresh[1]])[0]
+        updated=compare([fresh[0]],[fresh[1]],decide=decide)[0]
         updated['source_candidates']=source_candidates(updated,True)
         updated['media_verified']=bool(fresh[0]['files'] and sorted(f['sha256'] for f in fresh[0]['files'])==sorted(f['sha256'] for f in fresh[1]['files']))
         if updated['a'].get('kind','movie')=='movie': mark_previous_transfers([updated],q,JOBS.values())
@@ -1378,7 +1492,7 @@ def verify_comparison_row():
     finally:
         with LOCK: COMPARISONS.pop(key,None)
 
-def metadata_updated_row(row,live_a,live_b,q):
+def metadata_updated_row(row,live_a,live_b,q,decide=None):
     def same_files(old,new):
         def signature(f):
             return {k:v for k,v in f.items() if k not in ('sha256','path')}
@@ -1387,9 +1501,9 @@ def metadata_updated_row(row,live_a,live_b,q):
         a=dict(live_a,files=row['a']['files']); b=dict(live_b,files=row['b']['files'])
         fresh=dict(row,a=a,b=b)
         if row['status'] in ('Identical','Probable match','Metadata differs'):
-            fresh['status']=compare([a],[b])[0]['status']
+            fresh['status']=compare([a],[b],decide=decide)[0]['status']
         return fresh
-    fresh=compare([live_a],[live_b])[0]
+    fresh=compare([live_a],[live_b],decide=decide)[0]
     fresh['source_candidates']=source_candidates(fresh)
     mark_previous_transfers([fresh],q,JOBS.values())
     annotate_subtitles(fresh)
@@ -1412,9 +1526,10 @@ def sync_selected_metadata():
         invalidate_movie_cache(owner,[m['key'] for i in indices for m in (rows[i].get('a'),rows[i].get('b')) if m])
         if section.type!='movie' or source_section.type!='movie': raise ValueError('Metadata sync currently supports movies only')
         results=[];updates=[]
+        decide=match_decider(q,owner)
         for i in dict.fromkeys(indices):
             r=rows[i];a,b=r.get('a'),r.get('b')
-            if not a or not b or a.get('kind')!='movie' or r['status']=='Ambiguous' or r.get('identity_unconfirmed'):
+            if not a or not b or a.get('kind')!='movie' or r['status']=='Ambiguous' or r.get('identity_unconfirmed') or decide(a,b)=='separate':
                 results.append('Skipped: select a verified or unambiguous matched movie');continue
             try:
                 source=sp.fetchItem(int(a['key']))
@@ -1422,12 +1537,17 @@ def sync_selected_metadata():
                 live_a=inventory(src,q['al'],source_section,items=[source],database_only=True)[0]
                 live_b=inventory(dst,q['bl'],section,items=[target],database_only=True)[0]
                 if not matches(a,live_a) or not matches(b,live_b) or not matches(live_a,live_b) or str(source.librarySectionID)!=str(source_section.key) or str(target.librarySectionID)!=str(section.key): raise ValueError('Movie identity changed')
+                # Live Plex data may have changed after comparison. Preserve a
+                # reviewed decision only for exactly the same record identities.
+                checked=metadata_updated_row(r,live_a,live_b,q,decide)
+                if decide(live_a,live_b)=='separate' or (decide(live_a,live_b)!='confirm' and movie_identity_warning(checked['a'],checked['b'])):
+                    raise ValueError('Possible incorrect movie match; review before syncing')
                 errors=sync_movie_metadata(source,target)
                 target=dp.fetchItem(int(b['key']))
                 live_b=inventory(dst,q['bl'],section,items=[target],database_only=True)[0]
                 # Keep existing storage/checksum evidence when Plex still
                 # reports the same files; metadata edits don't read media.
-                fresh=metadata_updated_row(r,live_a,live_b,q)
+                fresh=metadata_updated_row(r,live_a,live_b,q,decide)
                 rows[i]=fresh;updates.append({'index':i,'row':fresh})
                 results.append(a['title']+': '+('; '.join(errors) if errors else 'Date added and watched status verified'))
             except Exception as e:
@@ -1579,7 +1699,7 @@ def annotate_subtitles(row):
     a,b=row.get('a'),row.get('b')
     row['missing_subtitles']=[]
     row['subtitle_differences']=False
-    if not a or not b or a.get('kind')!='movie' or row['status']=='Ambiguous': return
+    if not a or not b or a.get('kind')!='movie' or row['status']=='Ambiguous' or row.get('identity_warning'): return
     def signature(f):
         return (f.get('size'),normalized_attribute(f,'resolution'),normalized_attribute(f,'codec'),normalized_attribute(f,'audio'))
     def keys(f):
@@ -1659,7 +1779,7 @@ def smb_preview(q,rows,src,dst,config):
     for i in request.json['indices']:
         if type(i) is not int or not 0<=i<len(rows): raise ValueError('Invalid row selection')
         r=rows[i]; a=r['a']
-        if not a or r['status'] in ('Ambiguous','Unavailable file'): continue
+        if not a or r.get('identity_warning') or r['status'] in ('Ambiguous','Unavailable file'): continue
         for fi,f in enumerate(a['files']):
             if 'files' in request.json and fi not in request.json['files'].get(str(i),[]): continue
             if f.get('size') is None: warnings.append('Unknown source size: '+f['filename']);continue
@@ -1698,6 +1818,12 @@ def smb_preview(q,rows,src,dst,config):
 def preview():
     q,rows,src,dst=plan_owned(request.json['id']); ops=[]; warnings=[]
     if running_transfer(session.get('owner')) or running_comparison(session.get('owner')): raise ValueError('Wait for the active operation')
+    decide=match_decider(q,session['owner'])
+    for i in request.json['indices']:
+        if type(i) is not int or not 0<=i<len(rows): raise ValueError('Invalid row selection')
+        r=rows[i]
+        if r.get('identity_warning'): raise ValueError('Review the possible incorrect movie match before copying')
+        if r.get('a') and r.get('b') and decide(r['a'],r['b'])=='separate': raise ValueError('A movie match was separated. Refresh comparison.')
     config=SMB_DESTINATIONS.get(smb_key(session.get('owner'),q))
     if request.json.get('transport')=='smb':
         if not config: raise ValueError('Connect destination SMB storage first')
@@ -1708,7 +1834,7 @@ def preview():
     indexed=destination_parts_by_size(rows)
     for i in request.json['indices']:
         r=rows[i]; a=r['a']; b=r['b']
-        if not a or r['status'] in ('Ambiguous','Unavailable file'): warnings.append('Skipped: '+(a or b)['title']+' — '+r['status']); continue
+        if not a or r.get('identity_warning') or r['status'] in ('Ambiguous','Unavailable file'): warnings.append('Skipped: '+(a or b)['title']+' — '+r['status']); continue
         for fi,f in enumerate(a['files']):
             if 'files' in request.json and fi not in request.json['files'].get(str(i),[]): continue
             p=mapped(f['plex_path'],src);
@@ -1742,6 +1868,12 @@ def run():
     connect(SERVERS[job['q']['a']]); connect(SERVERS[job['q']['b']])
     with LOCK:
         if job['state']!='preview' or running_transfer(session.get('owner')) or running_comparison(session.get('owner')): raise ValueError('Job already started or transfer active')
+        q,rows=PLANS[job['plan_id']]
+        decide=match_decider(q,session['owner'])
+        for i in job['indices']:
+            r=rows[i]
+            if r.get('identity_warning') or (r.get('a') and r.get('b') and decide(r['a'],r['b'])=='separate'):
+                raise ValueError('A movie match needs review; compare and preview again')
         job['state']='running'
         job['started']=time.time()
         job['outcomes']={}
@@ -1853,6 +1985,7 @@ def run():
                 source_server=SERVERS[job['q']['a']];destination_server=SERVERS[job['q']['b']]
                 sp=connect(source_server);source_section=sp.library.section(job['q']['al']);section=connect(destination_server).library.section(job['q']['bl'])
                 job['recognized']={}
+                metadata_decide=match_decider(job['q'],source_server['owner'])
                 while metadata_tasks:
                     inventory_cache={}
                     for i,expected in list(metadata_tasks.items()):
@@ -1865,6 +1998,12 @@ def run():
                             if str(source.librarySectionID)!=str(source_section.key): raise ValueError('Source library changed')
                             live_source=inventory(source_server,job['q']['al'],source_section,items=[source],database_only=True)[0]
                             if not matches(a,live_source): raise ValueError('Source movie identity changed')
+                            live_target=inventory(destination_server,job['q']['bl'],section,items=[target],database_only=True)[0]
+                            if metadata_decide(live_source,live_target)=='separate':
+                                job['metadata_errors'][i]='Movie match was separated; correct the destination Plex match before syncing'
+                                progress['metadata_failed']+=1;failed=True
+                                job['log'].append('Metadata not copied: '+a['title']+' — rejected movie match')
+                                metadata_tasks.pop(i);continue
                             errors=sync_movie_metadata(source,target,attempts=1)
                             if errors:
                                 job['metadata_errors'][i]='; '.join(errors)
@@ -1952,6 +2091,7 @@ def reconcile_transfer_request(j):
     section=connect(dst).library.section(q['bl'])
     updates=[]; pending=0; inventory_cache={}
     sp=connect(src); source_section=sp.library.section(q['al'])
+    decide=match_decider(q,session['owner'])
     for i in j['indices']:
         old=rows[i]; a=old['a']
         if not a: continue
@@ -1996,6 +2136,9 @@ def reconcile_transfer_request(j):
                     if str(source_item.librarySectionID)!=str(source_section.key): raise ValueError('Source library changed')
                     live_a=inventory(src,q['al'],source_section,items=[source_item],database_only=True)[0]
                     if not matches(a,live_a): raise ValueError('Source movie identity changed')
+                    live_b=inventory(dst,q['bl'],section,items=[target_item],database_only=True)[0]
+                    if decide(live_a,live_b)=='separate':
+                        raise ValueError('Movie match was separated; correct the destination Plex match before syncing')
                     errors=sync_movie_metadata(source_item,target_item,attempts=1)
                     old_pending=j.setdefault('metadata_pending',set())
                     verified=j.setdefault('metadata_verified',set())
@@ -2010,13 +2153,13 @@ def reconcile_transfer_request(j):
                     found[path_key]=target_item
                     invalidate_movie_cache(session['owner'])
             candidates=inventory(dst,q['bl'],section,items=list(found.values()),database_only=True)
-            fresh=compare([a],candidates)[0]
+            fresh=compare([a],candidates,decide=decide)[0]
             fresh['source_candidates']=source_candidates(fresh)
             target=next((c for c in candidates if c['key']==path_key),None)
-            if target and (fresh['b'] is None or fresh.get('identity_unconfirmed') or fresh['b']['key']!=path_key):
+            if target and decide(a,target)!='separate' and (fresh['b'] is None or fresh.get('identity_unconfirmed') or fresh['b']['key']!=path_key):
                 status,_,details=media_evidence(a['files'],target['files'])
                 if status in ('Probable match','Identical') and any(a.get(k)!=target.get(k) for k in ('added','watched','collections','summary')): status='Metadata differs'
-                fresh=dict(a=a,b=target,status=status,file_differences=details,identity_unconfirmed=False)
+                fresh=dict(a=a,b=target,status=status,file_differences=details,identity_unconfirmed=False,identity_warning=None,match_reason='Verified transferred file path and size')
                 fresh['source_candidates']=source_candidates(fresh)
             confirmed={fi for fi,wanted in expected.items() if fresh['b'] and any(
                 (diagnostic_path(f['plex_path']),f['size'])==wanted for f in fresh['b']['files'])}
@@ -2051,13 +2194,16 @@ def transfer_history():
     return jsonify([{'id':key,'state':j['state'],'progress':transfer_progress(j),'started':j.get('started'),'finished':j.get('finished')} for key,j in list(JOBS.items()) if j.get('started') and SERVERS.get(j['q']['a'],{}).get('owner')==owner][::-1])
 @app.post('/collections')
 def collections():
-    q,rows=PLANS[request.json['id']]; connect(SERVERS[q['a']]); section=connect(SERVERS[q['b']]).library.section(q['bl']);
+    q,rows,src,dst=plan_owned(request.json['id']); connect(src); section=connect(dst).library.section(q['bl']);
+    decide=match_decider(q,session['owner'])
     if section.type!='movie': raise ValueError('Music collection and playlist migration is not yet supported')
     dest=inventory(SERVERS[q['b']],q['bl']); existing={c.title:c for c in section.collections()}; report=[]
     for i in request.json['indices']:
-        a=rows[i]['a']
+        row=rows[i];a=row['a']
         if not a: continue
-        candidates=[b for b in dest if matches(a,b)]
+        if row.get('identity_unconfirmed') or row['status']=='Ambiguous':
+            report.append('Skipped pending movie match review: '+a['title']);continue
+        candidates=[b for b in dest if decide(a,b)!='separate' and matches(a,b) and (decide(a,b)=='confirm' or not movie_identity_warning(a,b))]
         if len(candidates)!=1: report.append('Unmatched: '+a['title']); continue
         item=section._server.fetchItem(int(candidates[0]['key']))
         for name in a['collections']:

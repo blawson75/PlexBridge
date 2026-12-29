@@ -820,6 +820,10 @@ def local_preview(p, part, server, mode, audio_only, offset=0):
                 except OSError: pass
                 try: proc.wait(timeout=5)
                 except (OSError,subprocess.TimeoutExpired): pass
+                for pipe in (proc.stdin,proc.stdout):
+                    if pipe is not None:
+                        try: pipe.close()
+                        except OSError: pass
             if upstream is not None: upstream.close()
         finally:
             with SESSION_LOCK:
@@ -847,7 +851,8 @@ def local_preview(p, part, server, mode, audio_only, offset=0):
                 args+=['-c','copy']
             else:
                 args+=['-vf',"scale=w='min(1280,iw)':h='min(720,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
-                       '-c:v','libx264','-preset','veryfast','-crf','23','-pix_fmt','yuv420p',
+                       '-c:v','libx264','-preset','veryfast','-tune','zerolatency','-crf','23','-pix_fmt','yuv420p',
+                       '-force_key_frames','expr:gte(t,n_forced*2)',
                        '-threads','2','-c:a','aac','-b:a','128k','-ac','2']
             args+=['-movflags','frag_keyframe+empty_moov+default_base_moof','-f','mp4']
             mime='video/mp4'
@@ -896,6 +901,8 @@ def local_preview(p, part, server, mode, audio_only, offset=0):
                     yield chunk
                 if proc.poll() not in (None,0) and not stopped.is_set():
                     app.logger.warning('FFmpeg preview exited: mode=%s status=%s',mode,proc.returncode)
+            except (OSError,ValueError):
+                if not stopped.is_set(): app.logger.warning('FFmpeg preview pipe closed: mode=%s',mode)
             finally:
                 cleanup()
         response=Response(chunks(),headers={'Content-Type':mime,'Cache-Control':'private, no-store',

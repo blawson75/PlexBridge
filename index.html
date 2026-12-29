@@ -1531,9 +1531,15 @@ async function openMovieInfo(i,side){
  }
 }
 $('movieInfoDialog').addEventListener('close',()=>{if(!$('movieInfoDialog').open){movieInfoGeneration++;$('movieInfoPoster').removeAttribute('src');}});
-let mediaBase=null, audioPreview=false, photoPreview=false, playbackModes=[], playbackIndex=0, mediaFile=null, previewOffset=0, previewDuration=0, previewResume=false, previewDragging=false, pendingDirectSeek=null, previewReady=false;
+let mediaBase=null, audioPreview=false, photoPreview=false, playbackModes=[], playbackIndex=0, mediaFile=null, previewOffset=0, previewDuration=0, previewResume=false, previewDragging=false, pendingDirectSeek=null, previewReady=false, previewStartupTimer=null;
 const playbackLabels={direct:'Direct playback',remux:'FFmpeg remux',transcode:'Plex transcoding',ffmpeg:'Local FFmpeg transcoding'};
 function activePlayer(){return $(audioPreview?'audioPlayer':'mediaPlayer');}
+function isMkvPreview(){
+ // Matroska video is not consistently supported by browsers, even with H.264/AAC.
+ return !audioPreview&&!photoPreview&&(/\.mkv$/i.test(String(mediaFile?.filename||''))||['mkv','matroska'].includes(String(mediaFile?.container||'').toLowerCase()));
+}
+function needsDecodedFrame(){return isMkvPreview()&&playbackModes[playbackIndex]!=='direct';}
+function clearPreviewStartup(){clearTimeout(previewStartupTimer);previewStartupTimer=null;}
 function previewClock(seconds){
  const n=Math.max(0,Math.floor(Number(seconds)||0)),h=Math.floor(n/3600),m=Math.floor(n%3600/60),sec=String(n%60).padStart(2,'0');
  return h?h+':'+String(m).padStart(2,'0')+':'+sec:m+':'+sec;
@@ -1608,12 +1614,23 @@ function attemptPlayback(){
  if(!mediaBase)return;
  const mode=playbackModes[playbackIndex],player=activePlayer();
  if(!mode)return;
+ clearPreviewStartup();
  $('mediaMessage').textContent=playbackLabels[mode]+' — preparing preview…';
  previewReady=false;
+ // Request a first decoded frame, not just the MP4 header, for converted MKVs.
+ player.preload=needsDecodedFrame()?'auto':'metadata';
  player.pause();
  pendingDirectSeek=mode==='direct'?previewOffset:null;
  player.removeAttribute('src');player.load();
  player.src=mediaBase+'?mode='+encodeURIComponent(mode)+(mode==='direct'?'':'&offset='+encodeURIComponent(previewOffset));
+ if(needsDecodedFrame()){
+  // Include time for server connection and the encoder's bounded startup/seek.
+  const timeout=mode==='transcode'?120000:previewOffset?215000:75000;
+  const timer=setTimeout(()=>{
+   if(previewStartupTimer===timer&&!previewReady)playbackFailed(player,true);
+  },timeout);
+  previewStartupTimer=timer;
+ }
  player.load();
 }
 function loadMediaMode(){
@@ -1621,24 +1638,31 @@ function loadMediaMode(){
  if(photoPreview){$('photoPlayer').src=mediaBase;$('mediaMessage').textContent='Loading original image…';return;}
  const mode=$('mediaMode').value;
  const remuxable=!audioPreview&&String(mediaFile?.codec).toLowerCase()==='h264'&&['aac','none',''].includes(String(mediaFile?.audio||'none').toLowerCase());
- playbackModes=mode==='auto'?['direct',...(remuxable?['remux']:[]),'transcode','ffmpeg']:[mode];
- previewOffset=previewPosition();previewResume=previewResume||!activePlayer().paused;playbackIndex=0;attemptPlayback();
+ // MKV requires a browser-compatible stream; prefer the local encoder instead of
+ // waiting for direct playback or a Plex-specific progressive transcode to fail.
+ previewOffset=previewPosition();previewResume=previewResume||!activePlayer().paused;
+ playbackModes=mode==='auto'?(isMkvPreview()?['ffmpeg','transcode']:['direct',...(remuxable?['remux']:[]),'transcode','ffmpeg']):[mode];
+ playbackIndex=0;attemptPlayback();
 }
-function playbackFailed(player){
+function playbackFailed(player,timedOut=false){
  if(!$('mediaModal').open||!mediaBase||photoPreview||player!==activePlayer())return;
  const failed=playbackModes[playbackIndex];
  if(!failed)return;
+ clearPreviewStartup();
  if(previewReady){previewOffset=previewPosition();previewResume=previewResume||!player.paused;}
  if(playbackIndex+1<playbackModes.length){playbackIndex++;attemptPlayback();return;}
  const error=player.error;
- const details=error?.code===2?'Network or server response error.':error?.code===3?'Media decoding error.':error?.code===4?'Unsupported format or failed media response.':'Playback could not start.';
- $('mediaMessage').textContent=playbackLabels[failed]+' failed. '+details+' Check the PlexBridge terminal for preview diagnostics or choose another playback mode.';
+ const details=timedOut?'No playable frames arrived before the startup timeout.':error?.code===2?'Network or server response error.':error?.code===3?'Media decoding error.':error?.code===4?'Unsupported format or failed media response.':'Playback could not start.';
+ $('mediaMessage').textContent=playbackLabels[failed]+' failed. '+details+' Check FFmpeg is installed on the PlexBridge host and try another playback mode.';
+ // Stop a rejected or stalled stream so it releases the encoder/server resources.
+ playbackModes=[];previewReady=false;previewResume=false;pendingDirectSeek=null;
+ player.pause();player.removeAttribute('src');player.load();
 }
 function playbackReady(player){
  if(!$('mediaModal').open||!mediaBase||photoPreview||player!==activePlayer())return;
  const mode=playbackModes[playbackIndex];
- if(!mode)return;
- previewReady=true;
+ if(!mode||previewReady)return;
+ clearPreviewStartup();previewReady=true;
  if(!previewDuration&&Number.isFinite(player.duration)&&player.duration>0)previewDuration=player.duration+(mode==='direct'?0:previewOffset);
  if(mode==='direct'&&pendingDirectSeek!==null){const target=pendingDirectSeek;pendingDirectSeek=null;previewOffset=0;if(target>0){try{player.currentTime=target;}catch(e){previewOffset=target;playbackFailed(player);return;}}}
  paintTimeline(previewPosition());
@@ -1661,7 +1685,8 @@ function openMedia(row,side,fileIndex){
 }
 for(const id of ['mediaPlayer','audioPlayer']){
  const player=$(id);
- player.addEventListener('loadedmetadata',()=>playbackReady(player));
+ player.addEventListener('loadedmetadata',()=>{if(!needsDecodedFrame())playbackReady(player);});
+ player.addEventListener('loadeddata',()=>playbackReady(player));
  player.addEventListener('error',()=>playbackFailed(player));
  player.addEventListener('volumechange',()=>{if(mediaBase&&player===activePlayer())syncPlayerControls();});
  player.addEventListener('ended',()=>{if(mediaBase&&player===activePlayer()){previewResume=false;syncPlayerControls();}});
@@ -1671,7 +1696,7 @@ for(const id of ['mediaPlayer','audioPlayer']){
 }
 $('photoPlayer').addEventListener('load',()=>{$('mediaMessage').textContent='Original photo loaded.';});
 $('photoPlayer').addEventListener('error',()=>{if(photoPreview&&mediaBase)$('mediaMessage').textContent='Image format unavailable in this browser.';});
-$('mediaModal').addEventListener('close',()=>{clearTimeout(controlTimer);$('previewStage').classList.remove('controls-idle');if(document.fullscreenElement===$('previewStage'))document.exitFullscreen().catch(()=>{});mediaBase=null;mediaFile=null;playbackModes=[];previewReady=false;previewResume=false;previewOffset=0;pendingDirectSeek=null;previewDragging=false;$('photoPlayer').removeAttribute('src');for(const id of ['mediaPlayer','audioPlayer']){const player=$(id);player.pause();player.removeAttribute('src');player.load();}});
+$('mediaModal').addEventListener('close',()=>{clearTimeout(controlTimer);clearPreviewStartup();$('previewStage').classList.remove('controls-idle');if(document.fullscreenElement===$('previewStage'))document.exitFullscreen().catch(()=>{});mediaBase=null;mediaFile=null;playbackModes=[];previewReady=false;previewResume=false;previewOffset=0;pendingDirectSeek=null;previewDragging=false;$('photoPlayer').removeAttribute('src');for(const id of ['mediaPlayer','audioPlayer']){const player=$(id);player.pause();player.removeAttribute('src');player.load();}});
 function selectVisible(){visible.forEach(i=>{const files=defaultFiles(data.rows[i]);if(files.length){chosen.add(i);filePicks.set(i,new Set(files));}});draw();}
 function connectOptionalSource(){if(!data||!chosen.size){report('Compare the libraries and select items first.');return;}openSmbDialog('a');}
 function preview(){
